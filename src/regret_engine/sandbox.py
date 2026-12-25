@@ -11,6 +11,8 @@ import sys
 import sysconfig
 from pathlib import Path
 
+from .log import without_home
+
 MODEL_IMPORTS = {"numpy", "scipy", "math"}
 EXTRACT_IMPORTS = MODEL_IMPORTS | {"pandas", "json", "re", "io", "csv", "datetime", "bs4", "xml", "openpyxl"}
 BANNED_NAMES = {
@@ -139,5 +141,5 @@ def run_python(script: str, args: list[str], workdir: Path, timeout: int, unsafe
         process.communicate()
         raise SandboxError(f"timed out after {timeout}s") from None
     if process.returncode:
-        raise SandboxError((err or f"exit code {process.returncode}")[-2500:])
+        raise SandboxError(without_home(err or f"exit code {process.returncode}")[-2500:])
     return out

@@ -12,6 +12,7 @@ import numpy as np
 from matplotlib.ticker import PercentFormatter
 
 from . import lives
+from .log import without_home
 from .modeling import Attempt
 from .schemas import EvidenceRegistry, Hypothesis, Verdict
 
@@ -169,7 +170,7 @@ def _questions(root: Path, final: Attempt, scenario: str) -> list[str]:
                  f"{e.interval.low:.0%} to {e.interval.high:.0%}" if e.interval else ""]
                 for k, (c, e) in enumerate(zip(asked[a.parameter].choices, a.choices, strict=True), 1)]  # fmt: skip
         doc.append(_table(["", "Your answer", "Probability", "Range"], rows))
-        doc.append(f"```bash\nuv run regret-engine rerun {root} --answer {a.parameter}=1\n```\n")
+        doc.append(f"```bash\nuv run regret-engine rerun {without_home(root)} --answer {a.parameter}=1\n```\n")
     return doc
 
 
@@ -375,6 +376,6 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
     doc.append(f"## Reproduce\n\n{usage['calls']} model calls through {usage['provider']}, {tokens} tokens.\n")
     if final:
         doc.append(
-            f"Seed {final.result.seed}, {final.result.n:,} simulated lives.\n\n```bash\nuv run regret-engine rerun {root}\n```\n"
+            f"Seed {final.result.seed}, {final.result.n:,} simulated lives.\n\n```bash\nuv run regret-engine rerun {without_home(root)}\n```\n"
         )
     (root / "report.md").write_text("\n".join(doc))
