@@ -34,9 +34,10 @@ from .sandbox import CodeRejected, SandboxError
 from .schemas import Extract, Fetch, Finish, Grep, Links
 from .web import FetchError
 
-DEFAULT_MODEL = "claude-opus-5-6"
+DEFAULT_MODEL = "claude-sonnet-5-6"  # false claims are caught by the engine, whichever model makes them
 # Single numbers are reported only in finish, so a session cut off without warning loses them. Room is kept to wrap up.
-WRAP_UP_AT = 0.8  # fraction of the research tokens
+WRAP_UP_AT = 0.8  # fraction of the session's allowance after which only finish is allowed
+STOP_AT = 1.25  # fraction at which the session is cut off, leaving room for finish and one correction
 WRAP_UP_TURNS = 3
 WRAP_UP = "Out of time: the research budget is nearly used. Call finish now with every number you can quote from saved documents."
 TOOLS = {
@@ -75,7 +76,7 @@ class SdkResearchAgent(ResearchAgent):
         super().__init__(*args, **kwargs)
         self.turns, self.model = turns, model or DEFAULT_MODEL
         self.done: Finish | None = None
-        self.refused = False
+        self.refused: Finish | None = None
         self.spent_turns = 0
         self._downloads = asyncio.Semaphore(3)
         self._turn = asyncio.Lock()  # Claude may call tools in parallel; the evidence list is not thread-safe
@@ -106,16 +107,16 @@ class SdkResearchAgent(ResearchAgent):
     def _finish(self, action: Finish) -> tuple[str, bool]:
         if self.done:
             return "already finished", False
-        rejected = self._scalars(action.scalars, final=self.refused)
+        rejected = self._scalars(action.scalars, final=bool(self.refused))
         if rejected and not self.refused:
-            self.refused = True
+            self.refused = action
             return "Not finished. Fix or drop these claims and call finish again:\n" + "\n".join(rejected), True
         self.done = action
         return "Recorded. The task is complete; stop here.", False
 
     async def _gate(self, call: dict, tool_use_id: str | None, context) -> dict:
         """Runs before every tool call. Near the limits, only finish is allowed."""
-        low = self.llm.used >= self.llm.token_budget * self.share * WRAP_UP_AT
+        low = self.llm.used >= self.llm.token_budget * WRAP_UP_AT
         if call["tool_name"].endswith("__finish") or not (low or self.spent_turns > self.turns - WRAP_UP_TURNS):
             return {}
         self.log.event("research_action", task=self.task.id, action="wrap_up", result=call["tool_name"])
@@ -181,7 +182,7 @@ class SdkResearchAgent(ResearchAgent):
                             isinstance(b, ToolUseBlock) and b.name.endswith("__finish") for b in message.content
                         )
                         if not finishing:
-                            self.llm.check("research", self.share)
+                            self.llm.check("research", -int(self.llm.token_budget * (STOP_AT - 1)))
                     elif isinstance(message, ResultMessage):
                         total = _fresh(message.usage) + ((message.usage or {}).get("output_tokens") or 0)
                         live += self.llm.charge(total - live)
@@ -191,6 +192,9 @@ class SdkResearchAgent(ResearchAgent):
             problem = problem or str(exc)
         self.llm.record("research", f"agent-sdk:{self.model}", "agent-session", options.system_prompt, prompt,
                         transcript, live, time.monotonic() - started)  # fmt: skip
+        if self.refused and not self.done:  # cut off while correcting: keep the claims that did pass
+            self._scalars(self.refused.scalars, final=True)
+            self.done = self.refused
         if self.done:
             return self.done.summary, self.done.gaps, turns
         return f"Stopped early: {problem or 'the agent ended without finishing'}", [self.task.question], turns

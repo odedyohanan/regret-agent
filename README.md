@@ -1,7 +1,9 @@
 # Regret Engine
 
-Asks "what if I had done X instead?", finds historical evidence, has an LLM write a simulation program for that specific
-question, runs it, and reports a distribution with sources. Or it says the evidence is not good enough.
+Simulates the lives you might have had, or might still have. Ask about any fork: one country or another, one university
+or another, a business or a job. The engine interviews you, decides what needs to be known, sends research agents to find
+it, writes a simulation for that specific question and runs it thousands of times. You get the probability of what you
+have in mind, and a plot where every line is one possible life.
 
 The LLM never states a probability. It plans the research and writes the program; a sandboxed Monte Carlo run produces
 the numbers. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and what it borrows from the literature.
@@ -15,11 +17,12 @@ uv sync --extra anthropic
 ```
 
 ```bash
-uv run regret-engine run "If I had moved to Moscow in 2018 instead of 2021, what would be the probability of having repaid at least 50% of the original mortgage principal by today?" --interactive
+uv run regret-engine run "What if I had quit my job in 2019 and opened my own cafe? Would my life be better?"
 ```
 
-`--interactive` asks for the personal facts the question turns on. Otherwise give them with `--context "..."` or
-`--input name=value`. Anything you leave out is treated as unknown and shown as such.
+In a terminal the engine first asks what a better life means to you, then for the facts that matter most. Skip anything
+you like: it is treated as unknown and shown as such. `--no-interactive` turns the questions off; `--context "..."` and
+`--input name=value` give facts directly.
 
 | `--provider` | Needs |
 |---|---|
@@ -49,7 +52,7 @@ uv sync --extra agent-sdk
 uv run regret-engine run "..." --provider claude-cli
 ```
 
-`--agent-turns` limits each session and `--agent-model` changes its model. Both kinds of agent face the same evidence
+`--agent-turns` limits each session and `--agent-model` changes its model (Claude Sonnet by default). Both kinds of agent face the same evidence
 checks.
 
 Budgets (`--tokens`, `--max-tasks`, `--research-steps`, `--simulations`, `--seed` and others) are listed by
@@ -67,6 +70,19 @@ Try personal details on a finished experiment, with no model calls:
 uv run regret-engine rerun experiments/moscow-mortgage --input loan_term_years=15
 ```
 
+Some results turn on something only you can judge. The report then lists the question and the probability for each answer,
+and `rerun` applies yours, again with no model calls:
+
+```bash
+uv run regret-engine rerun experiments/cafe-or-job-3 --answer enjoy_fit=3
+```
+
+Improve the model of an earlier experiment without paying for its research again:
+
+```bash
+uv run regret-engine run --reuse experiments/cafe-or-job-2 --out experiments/cafe-or-job-3 --provider claude-cli
+```
+
 Rebuild a report from saved artifacts with `regret-engine report <folder>`. Results so far and known weaknesses are in
 [docs/EVALUATION.md](docs/EVALUATION.md).
 
@@ -75,6 +91,7 @@ Rebuild a report from saved artifacts with `regret-engine report <folder>`. Resu
 | File | Content |
 |---|---|
 | `report.md`, `figures/` | Final report |
+| `lives.html` | Page to explore the simulated lives one by one; opens in any browser, works offline |
 | `hypothesis.json` | Formalised hypothesis |
 | `research_plan.json` | Generated research questions |
 | `evidence.json` | Evidence registry: sources, hashes, quotes, rejected claims |

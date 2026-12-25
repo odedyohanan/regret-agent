@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.ticker import PercentFormatter
 
+from . import lives
 from .modeling import Attempt
 from .schemas import EvidenceRegistry, Hypothesis, Verdict
 
@@ -111,6 +112,16 @@ def figures(root: Path, hypothesis: Hypothesis, final: Attempt) -> dict[str, str
     fig.legend(*axes[0].get_legend_handles_labels(), frameon=False, loc="outside lower center", ncols=len(names))
     out["metrics"] = _save(fig, root, "metrics", "Distribution of simulated quantities by scenario")
 
+    if hypothesis.tracks:
+        rows = len(hypothesis.tracks)
+        fig, axes = plt.subplots(rows, len(names), figsize=(8.4, 2.5 * rows), squeeze=False, sharex=True, sharey="row",
+                                 layout="constrained")  # fmt: skip
+        for ax in axes.flat:
+            ax.spines[["top", "right", "left"]].set_visible(False)
+            ax.tick_params(length=0)
+        lives.path_figure(axes, hypothesis, result, lives.load_lives(root, hypothesis), SERIES, _label)
+        out["lives"] = _save(fig, root, "lives", "Simulated lives over time in each scenario")
+
     curves = sorted(result.personal_curves, key=lambda c: min(c.probabilities) - max(c.probabilities))[:4]
     if curves:
         fig, axes = _axes(width=8.4 if len(curves) > 1 else 4.5, height=2.7, columns=len(curves))
@@ -136,6 +147,57 @@ def _table(header: list[str], rows: list[list[object]]) -> str:
 
 def _bullets(items: list[str]) -> str:
     return "\n".join(f"- {i}" for i in items) + "\n" if items else "None.\n"
+
+
+def _questions(root: Path, final: Attempt, scenario: str) -> list[str]:
+    """What only the person can settle, with the probability for each answer."""
+    asked = {p.name: p.ask for p in final.proposal.spec.parameters if p.ask}
+    doc = []
+    if final.answers:
+        doc.append("## What you said about yourself\n")
+        doc.append(_bullets([f"{asked[k].question} **{asked[k].choices[v].answer}**" for k, v in final.answers.items()]))
+    if final.result.answers:
+        doc.append("## What only you can tell\n")
+        doc.append(
+            f"No source can settle these. Find your answer to see the probability in “{scenario}”, with the 90% range "
+            "over everything else unknown. Where one answer ends and the next begins is an assumption.\n"
+        )
+    for a in final.result.answers:
+        doc.append(f"**{asked[a.parameter].question}**\n")
+        rows = [[k, c.answer, f"{e.probability:.0%}", f"{e.interval.low:.0%} to {e.interval.high:.0%}"]
+                for k, (c, e) in enumerate(zip(asked[a.parameter].choices, a.choices, strict=True), 1)]  # fmt: skip
+        doc.append(_table(["", "Your answer", "Probability", "Range"], rows))
+        doc.append(f"```bash\nuv run regret-engine rerun {root} --answer {a.parameter}=1\n```\n")
+    return doc
+
+
+def _lives(root: Path, h: Hypothesis, final: Attempt, image: str, headline: str) -> list[str]:
+    """The lives section of the report, and the page to explore them."""
+    r, sample = final.result, lives.load_lives(root, h)
+    asked = {p.name: p.ask for p in final.proposal.spec.parameters if p.ask}
+    lives.write_explorer(root, h, r, sample, headline, SERIES, asked)
+    names = [s.name for s in h.scenarios]
+    doc = [
+        "## The lives\n",
+        "Each thin line is one simulated life. The thick line is the median and the dashed lines hold 90% of all "
+        "lives. Open [lives.html](lives.html) in a browser to pick out single lives.\n",
+        image,
+        "How often each turning point happens, with the 90% range over what is unknown:\n",
+    ]
+    rows = []
+    for e in h.events:
+        cells = [r.scenarios[s].events[e.name] for s in names]
+        rows.append([f"**{_label(e.name)}**: {e.description}",
+                     *(f"{c.probability:.0%} ({c.interval.low:.0%} to {c.interval.high:.0%})" for c in cells)])  # fmt: skip
+    doc.append(_table(["Turning point", *map(_label, names)], rows))
+    doc.append(
+        f"Three of these lives, chosen by where “{_label(h.tracks[0].name)}” ends in “{_label(r.primary)}”. The same "
+        "person is shown on each path, with different luck:\n"
+    )
+    doc.append(_table(["Life", *map(_label, names)],
+                      [[place, *(lives.tell(h, r.timeline, sample[s], i) for s in names)]
+                       for place, i in lives.typical_lives(h, sample)]))  # fmt: skip
+    return doc
 
 
 def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry, attempts: list[Attempt],
@@ -166,7 +228,12 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
                 f"\nEven with your missing facts fixed at typical values, what is not known about the world leaves it between "
                 f"{world.low:.0%} and {world.high:.0%}.\n"
             )
-        doc += [headline, images["probability"]]
+        doc.append(headline)
+        if h.tracks:
+            doc += _lives(root, h, final, images["lives"], headline if verdict.status == "insufficient_evidence" else
+                          f"{h.outcome} In “{_label(r.primary)}”: {main.probability:.0%} of lives, "
+                          f"{everything.low:.0%} to {everything.high:.0%} depending on what is unknown.")  # fmt: skip
+        doc += ["## The outcome you asked about\n", images["probability"]]
         rows = []
         for s in h.scenarios:
             q = r.scenarios[s.name]
@@ -180,6 +247,7 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
                            f"“{_label(r.primary)}” minus this (90%)"], rows))  # fmt: skip
         if "personal" in images:
             doc.append("## How it depends on what you have not told me\n\n" + images["personal"])
+        doc += _questions(root, final, _label(r.primary))
     doc.append("## The question, made measurable\n")
     doc.append(f"- Outcome: {h.outcome}\n- Test: {h.success_criterion}\n- As of: {h.as_of}")
     if h.population_condition:

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulated lives</title>
+<style>
+:root{--bg:#fff;--ink:#191919;--muted:#666;--grid:#e7e7e7;--panel:#f7f7f5}
+@media(prefers-color-scheme:dark){:root{--bg:#1a1a19;--ink:#f1f1ee;--muted:#a5a5a0;--grid:#353533;--panel:#242422}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1240px;padding:24px 20px 48px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+h1{font-size:22px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
+p{margin:0 0 12px;max-width:80ch}.muted{color:var(--muted);font-size:13px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0 8px}
+button{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--grid);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+select{font:inherit;font-size:14px;padding:6px 8px;max-width:100%;border:1px solid var(--grid);border-radius:6px;background:var(--panel);color:var(--ink)}
+.ask{margin:10px 0}.ask label{display:block;margin-bottom:4px}
+button:focus-visible,select:focus-visible{outline:2px solid #257de0;outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:20px}
+h2{font-size:15px;margin:0}.key{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
+svg{display:block;width:100%;height:auto;touch-action:pan-y;cursor:pointer}
+svg text{fill:var(--muted);font-size:11px}
+.life{background:var(--panel);border-radius:8px;padding:12px 14px;min-height:150px;font-size:14px}
+.life ul{margin:6px 0;padding-left:18px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:14px;margin-top:8px}
+th,td{text-align:left;padding:6px 18px 6px 0;border-bottom:1px solid var(--grid);vertical-align:top;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<h1 id="q"></h1>
+<p id="headline"></p>
+<p class="muted">Each thin line is one simulated life. The thick line is the median, and the dashed lines hold 90% of all
+lives. Move over the lines and click one: the same person is then shown on every path, with different luck.</p>
+<div id="ask"></div>
+<div class="bar" id="tracks"></div>
+<div class="bar"><button id="random">Pick a random life</button><button id="clear">Show all</button>
+<span class="muted" id="which" aria-live="polite"></span></div>
+<div class="grid" id="panels"></div>
+<h2 style="margin-top:28px">How often each turning point happens</h2>
+<div class="scroll"><table id="events"></table></div>
+<p class="muted">Share of simulated lives, with the 90% range over what is not known. These come from a model, not from
+observing you.</p>
+<script>
+const D = /*DATA*/null;
+const W = 560, H = 300, L = 58, R = 12, T = 12, B = 26, NS = "http://www.w3.org/2000/svg";
+let track = D.tracks[0].name, picked = null, hover = null;
+const said = D.questions.map(() => null), fits = i => D.questions.every((q, k) => said[k] === null || q.of[i] === said[k]);
+const fitting = () => D.scenarios[0].hit.map((_, i) => i).filter(fits);
+const $ = id => document.getElementById(id);
+const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
+const svg = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
+const nice = v => Math.abs(v) >= 1e5 ? v.toLocaleString("en", {notation: "compact", maximumFractionDigits: 1}) : v.toLocaleString("en", {maximumFractionDigits: Math.abs(v) < 10 ? 2 : 0});
+const label = s => s.replaceAll("_", " ");
+const pct = v => v > 0 && v < .01 ? "<1%" : Math.round(100 * v) + "%";
+$("q").textContent = D.question; $("headline").textContent = D.headline;
+
+function range() {
+  const all = D.scenarios.flatMap(s => s.paths[track].flat()).sort((a, b) => a - b);
+  let lo = all[Math.floor(.005 * (all.length - 1))], hi = all[Math.ceil(.995 * (all.length - 1))];
+  const pad = .05 * ((hi - lo) || 1); return [lo - pad, hi + pad];
+}
+const t0 = D.times[0], t1 = D.times.at(-1), X = t => L + (t - t0) / (t1 - t0) * (W - L - R);
+let Y;
+const line = v => v.map((y, i) => (i ? "L" : "M") + X(D.times[i]).toFixed(1) + " " + Y(y).toFixed(1)).join("");
+
+function draw() {
+  const [lo, hi] = range(); Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  D.scenarios.forEach((s, k) => {
+    const g = $("svg" + k); g.replaceChildren();
+    const clip = svg("clipPath", {id: "c" + k}); clip.append(svg("rect", {x: L, y: T, width: W - L - R, height: H - T - B})); g.append(clip);
+    const raw = (hi - lo) / 5, unit = 10 ** Math.floor(Math.log10(raw)), gap = [1, 2, 5, 10].find(m => m * unit >= raw) * unit;
+    for (let v = Math.ceil(lo / gap) * gap; v <= hi; v += gap) {
+      g.append(svg("line", {x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--grid)"}), svg("text", {x: L - 6, y: Y(v) + 4, "text-anchor": "end"}, nice(v))); }
+    const step = Math.max(1, Math.ceil((t1 - t0) / 6));
+    for (let y = Math.ceil(t0); y <= t1; y += step) g.append(svg("text", {x: X(y), y: H - 8, "text-anchor": "middle"}, y));
+    if (D.now > t0 && D.now < t1) g.append(svg("line", {x1: X(D.now), x2: X(D.now), y1: T, y2: H - B, stroke: "var(--muted)"}), svg("text", {x: X(D.now) + 4, y: T + 11}, "now"));
+    const paths = svg("g", {"clip-path": `url(#c${k})`, fill: "none"}); g.append(paths);
+    s.paths[track].forEach((p, i) => { if (fits(i)) paths.append(svg("path", {d: line(p), stroke: s.colour, "stroke-width": 1, class: "p"})); });
+    if (said.every(a => a === null)) { const q = s.quantiles[track];
+    for (const e of ["q05", "q95"]) paths.append(svg("path", {d: line(q[e]), stroke: "var(--ink)", "stroke-dasharray": "5 4"}));
+    paths.append(svg("path", {d: line(q.q50), stroke: "var(--ink)", "stroke-width": 2.2})); }
+    paths.append(svg("g", {id: "top" + k}));
+  });
+  show();
+}
+function show() {
+  const i = hover ?? picked;
+  $("which").textContent = i === null ? "" : `Life ${i + 1} of ${D.scenarios[0].hit.length}`;
+  D.scenarios.forEach((s, k) => {
+    $("svg" + k).querySelectorAll(".p").forEach(p => p.setAttribute("opacity", i === null ? .28 : .08));
+    const top = $("top" + k), box = $("life" + k); top.replaceChildren(); box.replaceChildren();
+    if (i === null) { box.append(el("span", "Pick a line to read that life.")); return; }
+    const p = s.paths[track][i]; top.append(svg("path", {d: line(p), stroke: s.colour, "stroke-width": 3}));
+    const happened = D.events.map(e => [s.when[e.name][i], label(e.name)]).filter(e => e[0] !== null).sort((a, b) => a[0] - b[0]);
+    const list = el("ul");
+    happened.forEach(([when, what]) => {
+      const j = Math.max(0, D.times.findLastIndex(t => t <= when));
+      top.append(svg("circle", {cx: X(Math.max(when, t0)), cy: Y(p[j]), r: 5, fill: s.colour, stroke: "var(--bg)", "stroke-width": 2}));
+      list.append(el("li", `${when.toFixed(1)}: ${what}`));
+    });
+    if (!happened.length) list.append(el("li", "none of the turning points"));
+    box.append(list);
+    D.tracks.forEach(t => box.append(el("div", `${label(t.name)} at the end: ${nice(s.paths[t.name][i].at(-1))} ${t.unit}`)));
+    box.append(el("div", `The outcome you asked about: ${s.hit[i] ? "yes" : "no"}`));
+  });
+}
+function nearest(k, ev) {
+  const b = $("svg" + k).getBoundingClientRect(), x = (ev.clientX - b.left) * W / b.width, y = (ev.clientY - b.top) * H / b.height;
+  const j = Math.max(0, Math.min(D.times.length - 1, Math.round((x - L) / (W - L - R) * (D.times.length - 1))));
+  let best = null, gap = 25;
+  D.scenarios[k].paths[track].forEach((p, i) => { if (!fits(i)) return; const d = Math.abs(Y(p[j]) - y); if (d < gap) { gap = d; best = i; } });
+  return best;
+}
+D.scenarios.forEach((s, k) => {
+  const box = el("section"), head = el("h2"), dot = el("span"); dot.className = "key"; dot.style.background = s.colour;
+  head.append(dot, label(s.name)); const about = el("p", s.description); about.className = "muted";
+  const g = svg("svg", {id: "svg" + k, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Simulated lives: " + s.name});
+  const life = el("div"); life.className = "life"; life.id = "life" + k;
+  g.addEventListener("pointermove", ev => { if (ev.pointerType === "mouse") { const n = nearest(k, ev); if (n !== hover) { hover = n; show(); } } });
+  g.addEventListener("pointerleave", () => { hover = null; show(); });
+  g.addEventListener("click", ev => { picked = nearest(k, ev); show(); });
+  box.append(head, about, g, life); $("panels").append(box);
+});
+D.tracks.forEach(t => {
+  const b = el("button", `${label(t.name)} (${t.unit})`); b.title = t.description; b.setAttribute("aria-pressed", t.name === track);
+  b.onclick = () => { track = t.name; [...$("tracks").children].forEach(c => c.setAttribute("aria-pressed", c === b)); draw(); };
+  $("tracks").append(b);
+});
+$("random").onclick = () => { const f = fitting(); picked = f.length ? f[Math.floor(Math.random() * f.length)] : null; hover = null; show(); };
+$("clear").onclick = () => { picked = hover = null; show(); };
+D.questions.forEach((q, k) => {
+  const box = el("div"), name = el("label", q.question), pick = el("select"), note = el("p"); box.className = "ask"; note.className = "muted";
+  name.htmlFor = pick.id = "ask" + k; pick.append(new Option("I have not said", ""), ...q.answers.map((a, j) => new Option(a, j)));
+  pick.onchange = () => {
+    said[k] = pick.value === "" ? null : +pick.value; picked = hover = null;
+    const c = q.chance[said[k]];
+    note.textContent = c ? `With this answer alone, in "${D.primary}": ${pct(c[0])} (${pct(c[1])} to ${pct(c[2])}). Only lives that fit your answers are drawn: ${fitting().length} of ${q.of.length}. The table below still covers all lives.` : "";
+    draw();
+  };
+  box.append(name, pick, note); $("ask").append(box);
+});
+const head = el("tr"); head.append(el("th", "Turning point"), ...D.scenarios.map(s => el("th", label(s.name)))); $("events").append(head);
+D.events.forEach(e => {
+  const row = el("tr"), name = el("td", label(e.name)); const d = el("div", e.description); d.className = "muted"; name.append(d); row.append(name);
+  D.scenarios.forEach(s => { const c = s.chance[e.name]; row.append(el("td", `${pct(c[0])} (${pct(c[1])} to ${pct(c[2])})`)); });
+  $("events").append(row);
+});
+draw();
+</script>
+</body>
+</html>

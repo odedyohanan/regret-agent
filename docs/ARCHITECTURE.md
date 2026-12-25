@@ -13,8 +13,9 @@
 ## Pipeline
 
 ```
-question + profile
-   │  frame       LLM → Hypothesis (measurable outcome, scenarios, variables, personal inputs)
+question
+   │  interview   LLM ↔ user: what they picture, what "better" means, the facts that matter (optional)
+   │  frame       LLM → Hypothesis (scenarios, timeline, tracks, events, measurable outcome, personal inputs)
    │  plan        LLM → ResearchPlan (questions generated for this hypothesis)
    │  research    one agent per question, in parallel: search / fetch / grep / links / extract / finish
    │              → EvidenceRegistry + data/*.csv, checked mechanically
@@ -23,11 +24,23 @@ question + profile
    │  simulate    sandboxed Monte Carlo           │ bounded rounds
    │  critique    LLM → Critique                 ─┘ (may ask for more research)
    │  verdict     fixed rules, no LLM: estimate / conditional_estimate / insufficient_evidence
-   ▼  report
+   ▼  report + lives.html
 ```
 
 This is one Python process with plain functions. Every step except research is a single call to
 `LLM.complete(system, prompt, schema)`.
+
+## Lives, not end points
+
+The framing step chooses, for each question, up to four *tracks* (sides of a life followed over time) and up to six
+*events* (turning points). The generated program returns a path per track and a date, or never, per event, for every
+simulated life. `runner.py` rejects missing or malformed paths and computes the quantiles, the share of lives with each
+event by each date, and a 90% range for each event.
+
+Life number *i* has the same traits in every scenario but its own luck. `lives.html` shows both side by side. That is an
+illustration: nothing can be learned about how luck on one path relates to luck on the other.
+
+The timeline may run past today. Then the later part is a projection, marked "now" in the plots.
 
 ## Research agents
 
@@ -41,10 +54,14 @@ An SDK session gets only the built-in `WebSearch` and the engine's own tools (`f
 Search results are leads only: the single way to record evidence is through the engine's tools, which check it against a
 saved document. A failed claim is returned once for correction, then recorded as rejected.
 
-Once 80% of the research tokens or all but three turns are used, a hook refuses every tool except `finish`, so findings
-are reported before the session is cut off.
+Each session has its own token allowance, so one cannot starve another. Once 80% of it or all but three turns are used, a
+hook refuses every tool except `finish`. The session is cut off at 125%. If that happens while it is correcting refused
+claims, the claims that did pass are kept.
 
-Sessions count against the same token budget. Tokens read from the prompt cache are not counted, so the figure is lower
+Sessions use Claude Sonnet by default, because the engine catches false claims whichever model makes them. Everything
+else uses Claude Opus.
+
+Sessions also count against the total token budget. Tokens read from the prompt cache are not counted, so the figure is lower
 than the total the model processed. Transcripts are saved in `llm_calls/`.
 
 The SDK is used for research only. Framing, modelling and critique need one structured answer each, with no tools.
@@ -71,9 +88,31 @@ parameters in an outer loop, which gives a distribution over the *probability it
 - Not knowing the world: too wide with personal inputs held at their medians → `insufficient_evidence`, no headline number.
 - Not knowing the person: unknown personal inputs move the answer a lot → `conditional_estimate`, shown by input value.
 
+Some unknowns appear only once a model exists: a taste or a talent that no source can settle, yet decides the result. The
+model may attach a question to such an assumption (`ask`), with answers that split its range. The rules then treat it as
+not knowing the person. The runner reports the probability for each answer, taken from the same simulated lives, so the
+answers add up to the overall figure. In a terminal the engine asks, cuts the range to the chosen part and simulates
+again. No LLM turns an answer into a number. Limits on misuse: only assumptions qualify, at most four, every answer must
+cover at least 3% of the range, and the critic checks that the question really is about the person. Where one answer ends
+and the next begins remains the model's assumption.
+
 Too many critical research questions left unanswered, or an unresolved fatal criticism, also gives `insufficient_evidence`.
 
 The critic is not shown the headline probability, so refinement cannot steer towards a preferred answer.
+
+## Budgets
+
+Research may use 60% of the tokens: 70% of that in the first round, the rest for questions the critic adds, split evenly
+between the sessions of a round. A revision is refused if less than 15% of all tokens would be left, so that a revised
+model can still be reviewed. Without that, the last reviewed version stands. A model that fails its own plausibility checks
+gets another round even if the critic accepts it.
+
+`--reuse` starts a new experiment from the framing, evidence and models of an earlier one, and only improves the model.
+
+A model has at most 60 parameters. Revisions and repairs are returned as edits to the code and spec, not as a new program.
+
+Moving one parameter at a time was about 90% of the simulation work, so it uses 4,000 lives per point instead of 20,000.
+This part and the nested simulation are spread over up to four processes; the number of processes does not affect results.
 
 ## Sandbox
 

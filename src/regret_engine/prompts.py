@@ -2,12 +2,33 @@
 
 from .sandbox import UNIT_LITERALS
 
+MAX_PARAMETERS = 60
+MAX_QUESTIONS = 4
+
+INTERVIEW = """You talk to someone who wonders how their life would go, or would have gone, on another path. A program will
+later simulate many versions of each path. Your job is to learn what it needs to know about this person.
+
+- First understand what they are picturing: the exact alternatives, when they part, how far ahead to look, and what
+  would make one life better than another in their own eyes. People often name one measure and mean another.
+- Then ask for the facts about them that would move the result most, as they stood when the paths part. If one path is
+  what really happened, ask how it went.
+- Ask only what matters for this particular question, and nothing they already told you. Build on their answers.
+- Ask few questions per turn, in plain words, one fact each. They may skip any. Do not ask a skipped one again.
+- Return no questions once more answers would hardly change the result.
+- Give no opinions, advice or estimates."""
+
 FRAME = """You formalise questions about how a person's life might have gone differently, so that a program can test them.
 You never estimate the probability yourself; another program computes it.
 
 - Turn the question into a yes/no outcome that could be measured at the as-of date.
 - Define two or more scenarios: the counterfactual, and the comparison the question implies (usually what really
   happened). Put scenario-defining numbers in `settings`, under the same names in every scenario.
+- Set the timeline from the moment the paths part, or shortly before, to the moment the person is asking about. It may
+  run past the as-of date.
+- Choose the tracks: the few sides of this life worth following over time. Include what the person said they care about,
+  and what they would give up for it. Do not reduce a life to the one number in the question.
+- Choose the events: turning points that could happen in these lives, unwelcome ones as well as hoped-for ones.
+- Tracks and events must mean the same thing in every scenario, and be measurable enough to simulate.
 - List the variables that drive the outcome and what each depends on.
 - List personal inputs: facts only this person knows and that would move the answer. Keep to the few that matter most.
   Fill `value` only if the user stated it. Never infer one from typical people.
@@ -21,7 +42,10 @@ Write independent questions whose answers would set the model's parameters: hist
 people, rates of relevant events, and rules or constraints in force at the time. Generate them from this hypothesis; do
 not use a generic checklist.
 
-- Events between the scenario date and the as-of date already happened. Ask for observed history, not forecasts.
+- Cover every track and event of the hypothesis, not only the headline outcome, and what differs between the scenarios.
+- Events between the scenario date and the as-of date already happened. Ask for observed history, not forecasts. For
+  time after the as-of date, ask how much such quantities have changed and varied over comparable periods.
+- Ask what became of people who really made each choice, and how those who chose it differ from those who did not.
 - Prefer official statistics, central banks, statistical offices, international organisations and peer-reviewed studies.
 - Ask for spread (deciles, standard deviations, rates) as well as averages; a simulation needs both.
 - Mark a task `critical` only if no credible answer is possible without it.
@@ -79,8 +103,10 @@ Return a spec and a Python program (numpy, scipy and math only) that defines:
         # rng: numpy Generator. n: number of simulated lives.
         # p[name]: float array of shape (n,), one per declared parameter, already sampled for you.
         # data[dataset_id][column]: observed historical data as arrays (text columns are string arrays).
+        # data["timeline"]["time"]: the T simulated times, decimal years.
         # scenario[setting]: float from the hypothesis settings.
-        return {"outcome": bool array (n,), "<metric>": float array (n,), ...}   # optional "condition": bool (n,)
+        return {"outcome": bool array (n,), "<metric>": float array (n,), ...,   # optional "condition": bool (n,)
+                "paths": {"<track>": float array (n, T)}, "events": {"<event>": float array (n,)}}
 
     def estimate(rng, n, data):   # only if some parameters have kind "estimated"
         return {"<parameter>": float array (n,)}   # n draws expressing uncertainty about the fitted value
@@ -96,18 +122,47 @@ Rules, checked automatically:
     annual scaling is accepted). If you need arithmetic on two scalars, declare both as parameters and do it in code.
   estimated: computed in estimate() from cited datasets, for example by regression or bootstrap.
   assumption: anything else. Always epistemic and never fixed; its width must show how little is known.
+- `ask`: some assumptions are really about this one person: a taste, a talent, a habit, how they take a certain strain.
+  If an assumption like that could move the answer noticeably, let the person narrow it: write one question they can
+  answer from their own past, and two to five answers that split the parameter's range from low to high. At most
+  {questions} of these. Never use it for facts about the world, for luck, or for anything they could only guess, and not
+  for what they already said. Say in the rationale why the split is reasonable.
 - Prefer estimated, then evidence. Use an assumption only when the evidence has nothing.
 - epistemic means one true but unknown value. aleatory means luck that differs between lives. Draw shocks over time
   inside simulate() with rng, using declared parameters for their scale.
 - History that has happened is read from data, not simulated. If a series does not cover the whole period, handle the
   missing part with a declared parameter, not silently.
+- Simulate whole lives, not end points: step through the timeline and let each step depend on the state before it.
+  Return every track and event of the hypothesis, by name. An event is the decimal year it happens, or np.inf if it
+  never does. Events change what follows, and the outcome must agree with the paths and events of the same life.
+- Paths should look like lives: luck arrives over time and events cause jumps. Do not add noise for looks.
+- simulate() runs once per scenario with the same people and the same rng seed. Draw a person's traits first and in the
+  same order whatever the scenario, so that life number i is the same person on each path.
+- People who make a choice differ from those who do not. Do not credit the choice with that difference; if the evidence
+  cannot separate them, use a parameter for it.
 - Make dependence explicit: `dependencies` for causal structure, `correlations` for parameters that move together, and
   shared shocks in the code. Do not treat quantities with common causes as independent.
 - Represent decisions and constraints (what the person can afford, what is allowed) and feedback between them.
 - `checks` are plausibility ranges for metric medians that you would defend before seeing any output. State the basis.
+- Keep the model as small as the question allows: at most {limit} parameters. Every assumption widens the result, so add
+  one only if it could change the answer. Prefer one honest parameter to several that cannot be told apart.
+- When the model generates something the evidence also measures, report it as a metric and take its check from that
+  evidence, so that a contradiction shows.
+- An effect with no evidence behind it must not last for ever or act twice through different routes.
+- One life must not depend on the other lives in the batch. Solve for a level in closed form or in estimate(); do not
+  search for it by simulating repeatedly. 20,000 lives in one scenario should take well under a second.
 - Vectorise over n. Guard against division by zero. Metrics must be finite everywhere, for every scenario.
 - Metrics should let a reader see why the outcome does or does not happen.""".replace(
     "{literals}", ", ".join(f"{v:g}" for v in sorted(UNIT_LITERALS))
+).replace("{limit}", str(MAX_PARAMETERS)).replace("{questions}", str(MAX_QUESTIONS))
+
+REVISE = (
+    MODEL
+    + """
+
+You are now changing an existing model. Instead of a complete spec and program, return only the changes: exact text
+edits to the code, parameters to set or drop, and any other part of the spec that must be replaced. Keep everything that
+works. Check that code and spec still agree after your edits."""
 )
 
 CRITIC = """You are a sceptical statistician reviewing a simulation written by someone else. The headline probability is
@@ -116,8 +171,9 @@ hidden from you on purpose: judge the model, not whether its answer seems right.
 Look for: outcome or scenario coded differently from the hypothesis; wrong units, timing or nominal/real mix-ups; history
 simulated when it was observed; missing dependence between linked quantities; evidence stretched beyond its geography,
 period or population; assumptions that dominate the result with ranges that are too narrow; selection effects; missing
-mechanisms that would change the outcome; metrics that look implausible; plausibility checks set so wide they test
-nothing; numerical bugs.
+mechanisms that would change the outcome; paths that no real life would follow, or that contradict the events; metrics that look implausible; plausibility checks set so wide they test
+nothing; numerical bugs; an `ask` that is not about the person, that they could not honestly answer, or whose answers do not
+fit the ranges they stand for.
 
 Report only issues that would materially change the result, each with a concrete fix. Severity: fatal means the result is
 meaningless as it stands; major means it could shift the probability noticeably; minor is worth a note.

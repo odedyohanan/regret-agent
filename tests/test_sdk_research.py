@@ -23,7 +23,7 @@ def session(tmp_path, store, log, monkeypatch):
         llm = LLM(Scripted(), tokens, log, tmp_path / "calls")
         task = ResearchTask.model_validate(plan()["tasks"][0])
         agent = sdk_research.SdkResearchAgent(
-            task, llm, store, tmp_path / "exp", 2024.0, 6, log, 0.6, turns=9, model=None
+            task, llm, store, tmp_path / "exp", 2024.0, 6, log, turns=9, model=None
         )
 
         async def fake(prompt, options):
@@ -113,7 +113,7 @@ def test_token_budget_stops_the_session(session):
             reached.append(turn)
             yield 400
 
-    _, outcome = session(script, tokens=1000).run()
+    _, outcome = session(script, tokens=600).run()
     assert "token budget" in outcome.summary and len(reached) == 2
 
 
@@ -124,7 +124,7 @@ def test_only_finish_is_allowed_near_the_limits(session):
     def denied(agent, tool):
         return bool(asyncio.run(agent._gate({"tool_name": tool}, None, None)))
 
-    agent = session(script, tokens=1000)  # 600 for research
+    agent = session(script, tokens=600)
     assert not denied(agent, "WebSearch")
     agent.llm.charge(480)
     assert denied(agent, "WebSearch") and denied(agent, "mcp__engine__fetch")
@@ -136,7 +136,7 @@ def test_only_finish_is_allowed_near_the_limits(session):
 
 
 def test_finish_that_crosses_the_token_limit_still_counts(session, monkeypatch):
-    agent = session(None, tokens=1000)
+    agent = session(None, tokens=600)
 
     async def fake(prompt, options):
         doc = (await agent.call("fetch", {"url": URL}))[0].split("doc_id=")[1].split()[0]
@@ -153,7 +153,7 @@ def test_finish_that_crosses_the_token_limit_still_counts(session, monkeypatch):
 
 
 def test_long_output_counts_before_the_session_ends(session, monkeypatch):
-    agent = session(None, tokens=1000)
+    agent = session(None, tokens=600)
 
     async def fake(prompt, options):
         usage = {"input_tokens": 1, "output_tokens": 24}  # the placeholder the SDK sends, whatever the real length
@@ -184,3 +184,25 @@ def test_agent_gets_search_and_engine_tools_only(session):
     options = session(script)._options()
     assert options.tools == ["WebSearch"] and options.setting_sources == [] and options.permission_mode == "dontAsk"
     assert "action" not in str(sdk_research._schema(sdk_research.Fetch)["properties"])
+
+
+def test_claims_that_passed_survive_a_cut_off_correction(session):
+    async def script(agent):
+        doc = (await agent.call("fetch", {"url": URL}))[0].split("doc_id=")[1].split()[0]
+        claims = [scalar(doc), {**scalar(doc, 99), "id": "wrong"}]
+        assert (await agent.call("finish", {"summary": "s", "scalars": claims}))[1]
+        yield 5000
+
+    items, outcome = session(script, tokens=600).run()
+    assert {e.id: e.status for e in items} == {"leave_share": "verified", "wrong": "rejected"}
+    assert outcome.status == "answered" and outcome.summary == "s"
+
+
+def test_an_allowance_is_its_own_but_counts_in_the_total(session, tmp_path, log):
+    whole = LLM(Scripted(), 1000, log, tmp_path / "c")
+    a, b = whole.slice(300), whole.slice(300)
+    a.charge(300)
+    with pytest.raises(sdk_research.BudgetExceeded):
+        a.check("research")
+    b.check("research")
+    assert whole.used == 300

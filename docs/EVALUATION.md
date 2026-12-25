@@ -81,3 +81,40 @@ Open:
 - **The world-uncertainty limit (60 points) is a judgement.** The mortgage result, at 57 points, only just avoids
   "insufficient evidence".
 - Parallel tasks do not share documents or findings.
+
+## Cafe or office job (life paths)
+
+An invented person in Krakow, two runs with the same answers, 2026-12-25. Both verdicts: insufficient evidence.
+
+| | `cafe-or-job` | `cafe-or-job-2` |
+|---|---|---|
+| Limits | 1.1M tokens, shared | 2M tokens, separate allowances |
+| Tokens, time | 1.22M, 41 min with the interview | 1.76M, 34 min without an interview |
+| Research | 1 of 3 critical questions in the first round found nothing; follow-ups had no budget | all 8 questions partly answered |
+| Verified evidence | 132 after the first round | 171 |
+| Model versions, reviews | 2, 1 | 3, 3 (accepted) |
+| Parameters | 139, version 2 | 60 |
+| One simulation | about 2 minutes | 5 to 8 seconds |
+| Range for one fixed person | 12% to 91% | 13% to 95% |
+
+- The second run reproduces exactly; another seed moves the probability from 54.2% to 53.8%.
+- It fails one of its own checks narrowly: 44.2% of cafes open after two years, against at least 45%.
+- Two assumptions about how well cafe life suits this person move the probability by 39 and 32 points. No public data can
+  settle them. As an experiment outside the engine, counting them as differences between lives instead of ignorance
+  narrows the 90% range over all unknowns from 8-96% to 27-78%.
+- Revisions by edits still took 290 and 368 seconds, so they saved less time than expected.
+- "Stayed employed" shows 0% because the outcome compares the cafe life with that same life.
+
+### With questions about the person: `cafe-or-job-3`
+
+Continues the model of `cafe-or-job-2` on the same evidence: 10 minutes, 743k tokens, no new research. Verdict:
+conditional estimate. All checks pass with every earlier range unchanged; a wrong demand formula was the cause of the
+early closures.
+
+- Overall 54%, 6% to 96% over everything unknown. Another seed gives 53.7%.
+- By how whole days of serving people felt: 29%, 43%, 66%, 83%. By how free the person felt with fixed hours: 26% to 79%.
+- With the lowest, second, third and highest answer to both: 20%, 39%, 70%, 84%.
+- **It passes narrowly.** With personal unknowns held at typical values the range is 29% to 88%, 59 points wide; the limit
+  is 60.
+- The questions are sensible proxies, but the link from an answer to a range of the parameter is assumed.
+- "Better" counts any difference. In about a third of lives the two paths differ by less than a quarter of a point.

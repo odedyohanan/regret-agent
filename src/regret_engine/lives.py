@@ -1,0 +1,140 @@
+"""The simulated lives themselves: plots of many paths, a few lives told step by step, and a page to explore them."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+
+from .schemas import Hypothesis, SimulationResult
+
+SHOWN = 150  # paths per scenario in the plots; the quantiles use every simulated life
+
+
+def _year(value: float) -> str:
+    return f"{value:.1f}"
+
+
+def as_of_year(hypothesis: Hypothesis) -> float | None:
+    try:
+        day = date.fromisoformat(hypothesis.as_of)
+    except ValueError:
+        return None
+    return day.year + (day.timetuple().tm_yday - 1) / 365.25
+
+
+def load_lives(root: Path, hypothesis: Hypothesis) -> dict[str, dict[str, np.ndarray]]:
+    """Scenario -> saved arrays, cut to the lives that meet the condition in every scenario, so indexes line up."""
+    samples = np.load(root / "simulation" / "result_samples.npz")
+    names = [s.name for s in hypothesis.scenarios]
+    count = min(len(samples[f"{s}__track:{t.name}"]) for s in names for t in hypothesis.tracks)
+    kept = np.all([samples[f"{s}__condition"][:count] for s in names], axis=0)
+    keys = [f"track:{t.name}" for t in hypothesis.tracks] + [f"event:{e.name}" for e in hypothesis.events]
+    lives = {s: {k: samples[f"{s}__{k}"][:count][kept] for k in [*keys, "outcome"]} for s in names}
+    lives["answers"] = {k[8:]: samples[k][:count][kept] for k in samples.files if k.startswith("answer__")}
+    return lives
+
+
+def path_figure(axes, hypothesis, result: SimulationResult, lives, colours, label):
+    """Rows are tracks, columns are scenarios."""
+    now = as_of_year(hypothesis)
+    for row, track in zip(axes, hypothesis.tracks, strict=True):
+        shown = [lives[s.name][f"track:{track.name}"][:SHOWN] for s in hypothesis.scenarios]
+        # One extreme life must not flatten all the others.
+        pooled = np.concatenate([x.ravel() for x in shown])
+        low, high = np.quantile(pooled, [0.005, 0.995])
+        pad = 0.05 * ((high - low) or 1)
+        for k, (ax, scenario, paths) in enumerate(zip(row, hypothesis.scenarios, shown, strict=True)):
+            ax.plot(result.timeline, paths.T, color=colours[k], lw=0.6, alpha=0.22)
+            q = result.scenarios[scenario.name].tracks[track.name]
+            ax.plot(result.timeline, q["q50"], color="#191919", lw=2)
+            for edge in ("q05", "q95"):
+                ax.plot(result.timeline, q[edge], color="#191919", lw=1, ls=(0, (4, 3)))
+            if now and result.timeline[0] < now < result.timeline[-1]:
+                ax.axvline(now, color="#666666", lw=0.8)
+                ax.annotate("now", (now, 1), xycoords=("data", "axes fraction"), xytext=(3, -9),
+                            textcoords="offset points", fontsize=8, color="#666666")  # fmt: skip
+            ax.set_ylim(low - pad, high + pad)
+            ax.set_xlim(result.timeline[0], result.timeline[-1])
+            ax.xaxis.set_major_locator(_whole_years())
+            ax.xaxis.set_major_formatter("{x:.0f}")
+            ax.grid(axis="y", color="#e7e7e7")
+            ax.set_title(label(scenario.name), fontsize=9, color="#191919", loc="left")
+        row[0].set_ylabel(f"{label(track.name)}\n({track.unit})", fontsize=8)
+
+
+def _whole_years():
+    from matplotlib.ticker import MaxNLocator
+
+    return MaxNLocator(5, integer=True)
+
+
+def tell(hypothesis: Hypothesis, times: list[float], life: dict[str, np.ndarray], i: int) -> str:
+    """One life in words, straight from the simulated numbers."""
+    happened = sorted((float(life[f"event:{e.name}"][i]), e.name.replace("_", " ")) for e in hypothesis.events)
+    steps = [f"{_year(when)} {what}" for when, what in happened if np.isfinite(when)] or ["none of the events"]
+    ends = [f"{t.name.replace('_', ' ')} {life[f'track:{t.name}'][i][-1]:,.4g} {t.unit}" for t in hypothesis.tracks]
+    return f"{'; '.join(steps)}. In {_year(times[-1])}: {', '.join(ends)}."
+
+
+def typical_lives(hypothesis: Hypothesis, lives) -> list[tuple[str, int]]:
+    """A low, a middle and a high life by the first track at the end, in the scenario asked about."""
+    final = lives[hypothesis.counterfactual.name][f"track:{hypothesis.tracks[0].name}"][:, -1]
+    order = np.argsort(final, kind="stable")
+    return [(name, int(order[int(q * (len(order) - 1))])) for name, q in (("low", 0.1), ("middle", 0.5), ("high", 0.9))]
+
+
+def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult, lives, headline: str,
+                   colours: list[str], asked: dict) -> None:  # fmt: skip
+    """A single self-contained page: every line is a life, and picking one shows that person on every path."""
+
+    def number(x) -> float | None:
+        return float(f"{x:.5g}") if np.isfinite(x) else None
+
+    data = {
+        "question": hypothesis.question,
+        "headline": headline,
+        "outcome": hypothesis.outcome,
+        "times": [round(t, 3) for t in result.timeline],
+        "now": as_of_year(hypothesis),
+        "tracks": [t.model_dump() for t in hypothesis.tracks],
+        "events": [e.model_dump() for e in hypothesis.events],
+        "primary": hypothesis.counterfactual.name.replace("_", " "),
+        "questions": [
+            {
+                "question": asked[a.parameter].question,
+                "answers": [c.answer for c in asked[a.parameter].choices],
+                "chance": [[c.probability, c.interval.low, c.interval.high] for c in a.choices],
+                "of": [int(x) for x in lives["answers"][a.parameter][:SHOWN]],
+            }
+            for a in result.answers
+        ],
+        "scenarios": [
+            {
+                "name": s.name.replace("_", " "),
+                "description": s.description,
+                "colour": colours[k],
+                "quantiles": {
+                    t: {e: [number(x) for x in q[e]] for e in ("q05", "q50", "q95")}
+                    for t, q in result.scenarios[s.name].tracks.items()
+                },
+                "chance": {
+                    e: [v.probability, v.interval.low, v.interval.high]
+                    for e, v in result.scenarios[s.name].events.items()
+                },
+                "paths": {
+                    t.name: [[number(x) for x in row] for row in lives[s.name][f"track:{t.name}"][:SHOWN]]
+                    for t in hypothesis.tracks
+                },
+                "when": {
+                    e.name: [number(x) for x in lives[s.name][f"event:{e.name}"][:SHOWN]] for e in hypothesis.events
+                },
+                "hit": [bool(x) for x in lives[s.name]["outcome"][:SHOWN]],
+            }
+            for k, s in enumerate(hypothesis.scenarios)
+        ],
+    }
+    page = (Path(__file__).parent / "lives.html").read_text()
+    (root / "lives.html").write_text(page.replace("/*DATA*/null", json.dumps(data).replace("<", "\\u003c")))

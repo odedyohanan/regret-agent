@@ -130,9 +130,9 @@ def summarise(frame: pd.DataFrame) -> dict:
 
 class ResearchAgent:
     def __init__(self, task: ResearchTask, llm: LLM, store: DocumentStore, root: Path, as_of: float, steps: int,
-                 log: Log, share: float):  # fmt: skip
+                 log: Log):  # fmt: skip
         self.task, self.llm, self.store, self.root, self.as_of = task, llm, store, root, as_of
-        self.steps, self.log, self.share = steps, log, share
+        self.steps, self.log = steps, log
         self.items: list[Evidence] = []
         self.history: list[str] = []
         self.latest: str | None = None
@@ -149,7 +149,7 @@ class ResearchAgent:
         used = 0
         try:
             for used in range(1, self.steps + 1):
-                step = self.llm.complete("research", prompts.RESEARCH, self._prompt(used), ResearchStep, self.share)
+                step = self.llm.complete("research", prompts.RESEARCH, self._prompt(used), ResearchStep)
                 if done := self._apply(step, last=used == self.steps):
                     return done.summary, done.gaps, used
         except (BudgetExceeded, LLMError) as exc:

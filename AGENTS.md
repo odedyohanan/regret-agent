@@ -40,6 +40,7 @@ Tests take about 10 seconds and make no model calls. Live runs take many minutes
 | `modeling.py` | Static checks on generated models |
 | `runner.py` | Monte Carlo harness, copied beside each model |
 | `sandbox.py` | Isolation for generated code |
+| `lives.py`, `lives.html` | Life-path plots, sample lives, explorer page template |
 | `report.py`, `config.py`, `log.py` | Report, budgets, event log |
 
 The design and its reasons are in `docs/ARCHITECTURE.md`; results and known weaknesses are in `docs/EVALUATION.md`.
@@ -48,6 +49,7 @@ To debug a run, read its `log.jsonl`, then `llm_calls/`.
 ## Rules that must hold
 
 - The LLM never supplies the probability. Only `runner.py` computes it.
+- The product is many possible lives for any life choice, not one yes/no answer about one topic. Test on varied choices.
 - No domain terms in engine code or prompts. Domain content comes from LLM output.
 - Every parameter has a verified source or is labelled an assumption. Never weaken a check to make a run pass.
 - Test fixtures are synthetic and must never be presented as evidence.

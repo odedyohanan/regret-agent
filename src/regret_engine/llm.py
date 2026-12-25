@@ -176,17 +176,22 @@ class LLM:
     used: int = 0
     calls: int = 0
     estimated_usage: bool = False
+    parent: LLM | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def complete(self, role: str, system: str, prompt: str, schema: type[T], share: float = 1.0) -> T:
-        """`share` caps the part of the token budget that may be spent before this call is refused."""
+    def slice(self, tokens: int) -> LLM:
+        """The same model with an allowance of its own. What it spends also counts here."""
+        return LLM(self.provider, tokens, self.log, self.record_dir, self.repairs, parent=self)
+
+    def complete(self, role: str, system: str, prompt: str, schema: type[T], reserve: int = 0) -> T:
+        """`reserve` tokens are kept back for later calls: this one is refused if fewer are left."""
         contract = (
             f"\n\nReply with one JSON object and nothing else. It must validate against this JSON Schema:\n"
             f"{json.dumps(schema.model_json_schema(), separators=(',', ':'))}"
         )
         request, problem = prompt + contract, ""
         for attempt in range(self.repairs + 1):
-            self.check(role, share)
+            self.check(role, reserve)
             started = time.monotonic()
             reply = self.provider.generate(system, request)
             self._account(role, schema, system, request, reply, time.monotonic() - started, attempt)
@@ -201,13 +206,15 @@ class LLM:
                 )
         raise LLMError(f"{role}: no valid {schema.__name__} after {self.repairs + 1} attempts: {problem}")
 
-    def check(self, role: str, share: float = 1.0) -> None:
-        if self.used >= self.token_budget * share:
-            raise BudgetExceeded(f"token budget: {self.used} used of {int(self.token_budget * share)} for {role}")
+    def check(self, role: str, reserve: int = 0) -> None:
+        if self.used >= self.token_budget - reserve:
+            raise BudgetExceeded(f"token budget: {self.used} used of {self.token_budget - reserve} for {role}")
 
     def charge(self, tokens: int) -> int:
         with self._lock:
             self.used += tokens
+        if self.parent:
+            self.parent.charge(tokens)
         return tokens
 
     def _account(self, role, schema, system, request, reply, seconds, attempt):
@@ -223,6 +230,9 @@ class LLM:
 
     def record(self, role, provider, schema, system, prompt, response, tokens, seconds, attempt=0, estimated=False):
         """Save one call or agent session. Its tokens must already be charged."""
+        if self.parent:
+            self.calls += 1
+            return self.parent.record(role, provider, schema, system, prompt, response, tokens, seconds, attempt, estimated)
         with self._lock:
             self.calls += 1
             self.estimated_usage |= estimated

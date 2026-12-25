@@ -5,7 +5,8 @@ Depends only on NumPy and SciPy, so an experiment can be re-run without the rest
     python simulation/runner.py simulation/job.json result.json
 
 The model file defines
-    simulate(rng, n, p, data, scenario) -> {"outcome": bool[n], "condition": bool[n] (optional), <metric>: float[n]}
+    simulate(rng, n, p, data, scenario) -> {"outcome": bool[n], "condition": bool[n] (optional), <metric>: float[n],
+        "paths": {<track>: float[n, times]}, "events": {<event>: float[n], the time it happens or inf}}
     estimate(rng, n, data) -> {<estimated parameter>: float[n]}        (only if some parameters are estimated)
 """
 
@@ -13,12 +14,14 @@ import csv
 import importlib.util
 import json
 import os
+import pickle
 import sys
 
 import numpy as np
 from scipy import stats
 
 CHUNK = 20_000
+QUANTILES = {"q05": 0.05, "q25": 0.25, "q50": 0.5, "q75": 0.75, "q95": 0.95}
 
 
 class Tracked(dict):
@@ -79,14 +82,22 @@ def frozen(family, a):
 
 
 def from_uniform(dist, u):
-    """Inverse CDF, with truncation for families that allow it."""
+    """Inverse CDF, with truncation for families that allow it, and optionally cut to the range `within`."""
     family, a = dist["family"], dist["args"]
     if family == "fixed":
         return np.full(len(u), float(a["value"]))
     d = frozen(family, a)
+    lo, hi = 0.0, 1.0
     if family in ("normal", "lognormal"):
         lo = d.cdf(a["low"]) if "low" in a else 0.0
         hi = d.cdf(a["high"]) if "high" in a else 1.0
+    if dist.get("within"):
+        low, high = dist["within"]
+        lo = lo if low is None else max(lo, d.cdf(low))
+        hi = hi if high is None else min(hi, d.cdf(high))
+        if hi <= lo:
+            raise ValueError("an answer lies outside the parameter's range")
+    if (lo, hi) != (0.0, 1.0):
         u = lo + u * (hi - lo)
     return np.asarray(d.ppf(np.clip(u, 1e-12, 1 - 1e-12)), dtype=float)
 
@@ -111,6 +122,8 @@ class Engine:
         self.job = job
         self.model = load_model(os.path.join(base, job["model"]))
         self.data = {k: load_csv(os.path.join(base, v)) for k, v in job["data"].items()}
+        self.times = np.array(job.get("timeline", []), dtype=float)
+        self.data["timeline"] = {"time": self.times}
         self.params = job["parameters"]
         self.sampled = [p for p in self.params if p["distribution"] is not None]
         self.estimated = [p["name"] for p in self.params if p["distribution"] is None]
@@ -130,12 +143,19 @@ class Engine:
             out[name] = value
         return out
 
-    def parameters(self, seed, n):
-        p = draw(stream(seed, 1), n, self.sampled, self.job["correlations"])
+    def parameters(self, seed, n, within=None):
+        """`within` maps a parameter to the (low, high) part of its range to use; None means open."""
+        within = within or {}
+        sampled = [
+            {**s, "distribution": {**s["distribution"], "within": within[s["name"]]}} if s["name"] in within else s
+            for s in self.sampled
+        ]
+        p = draw(stream(seed, 1), n, sampled, self.job["correlations"])
         p.update(self.fit(seed, n))
         return p
 
-    def simulate(self, seed, p, scenario):
+    def simulate(self, seed, p, scenario, paths=False):
+        """Flat dict of arrays. Paths are large, so they are checked always but returned only on request."""
         n = len(next(iter(p.values())))
         parts = []
         for k, start in enumerate(range(0, n, CHUNK)):
@@ -145,14 +165,38 @@ class Engine:
             settings = dict(self.job["scenarios"][scenario])
             out = self.model.simulate(stream(seed, 3, k), m, piece, data, settings)
             self.read |= piece.read
-            parts.append(self.check(out, m))
+            parts.append(self.check(out, m, paths))
         return {key: np.concatenate([part[key] for part in parts]) for key in parts[0]}
 
-    def check(self, out, n):
+    def lives(self, out, n, paths):
+        """Take the time-dependent outputs apart into 'track:<name>' and 'event:<name>'."""
+        clean = {}
+        for kind, names in (("paths", self.job.get("tracks", [])), ("events", self.job.get("events", []))):
+            got = out.pop(kind, {})
+            if set(got) != set(names):
+                raise ValueError(f"simulate(): {kind} has {sorted(got)}, expected {sorted(names)}")
+            for name, value in got.items():
+                value = np.asarray(value, dtype=float)
+                shape = (n, len(self.times)) if kind == "paths" else (n,)
+                if value.shape != shape:
+                    raise ValueError(f"simulate(): {kind} {name} has shape {value.shape}, expected {shape}")
+                if kind == "paths":
+                    if not np.isfinite(value).all():
+                        raise ValueError(f"simulate(): path {name} contains NaN or infinity")
+                    if paths:
+                        clean[f"track:{name}"] = value.astype(np.float32)
+                else:
+                    if np.isnan(value).any():
+                        raise ValueError(f"simulate(): event {name} contains NaN; use inf for never")
+                    clean[f"event:{name}"] = np.where(value <= self.times[-1], value, np.inf)
+        return clean
+
+    def check(self, out, n, paths):
+        out = dict(out)
+        clean = self.lives(out, n, paths)
         want = set(self.job["metrics"]) | {"outcome"}
         if set(out) - {"condition"} != want:
             raise ValueError(f"simulate() returned {sorted(out)}, expected {sorted(want)} and optionally condition")
-        clean = {}
         for key, value in out.items():
             value = np.asarray(value)
             if value.shape != (n,):
@@ -182,10 +226,46 @@ def wilson(p, n, z=1.96):
     return {"low": float(max(0, min(p, centre - half))), "high": float(min(1, max(p, centre + half)))}
 
 
-def nested(engine, seed, outer, inner, hold=()):
-    """P(outcome) for each of `outer` draws of the epistemic parameters, in every scenario."""
-    top = engine.parameters([*seed, 10], outer)
-    low = engine.parameters([*seed, 11], outer * inner)
+def spread(tasks, workers):
+    """Results of argument-free functions, in order. Work is shared out by forking; the answers do not depend on how."""
+    workers = min(workers, len(tasks))
+    if workers < 2 or not hasattr(os, "fork"):
+        return [task() for task in tasks]
+    pipes = []
+    for k in range(workers):
+        out, into = os.pipe()
+        if os.fork() == 0:
+            os.close(out)
+            try:
+                reply = ("ok", [task() for task in tasks[k::workers]])
+            except BaseException as exc:
+                reply = ("error", f"{type(exc).__name__}: {exc}")
+            with os.fdopen(into, "wb") as handle:
+                pickle.dump(reply, handle)
+            os._exit(0)
+        os.close(into)
+        pipes.append(out)
+    replies = []
+    for out in pipes:
+        with os.fdopen(out, "rb") as handle:
+            replies.append(handle.read())
+    for _ in pipes:
+        os.wait()
+    results = [None] * len(tasks)
+    for k, reply in enumerate(replies):
+        if not reply:
+            raise RuntimeError("a simulation process died; it may have run out of memory")
+        status, value = pickle.loads(reply)
+        if status == "error":
+            raise ValueError(value)
+        results[k::workers] = value
+    return results
+
+
+def nested(engine, seed, outer, inner, hold=(), within=None, scenarios=None):
+    """One task per scenario: P(outcome) and P(each event) for each of `outer` draws of the epistemic parameters."""
+    top = engine.parameters([*seed, 10], outer, within)
+    low = engine.parameters([*seed, 11], outer * inner, within)
     p = {}
     for spec in engine.params:
         name = spec["name"]
@@ -195,13 +275,19 @@ def nested(engine, seed, outer, inner, hold=()):
             p[name] = np.repeat(top[name], inner)
         else:
             p[name] = low[name]
-    result = {}
-    for scenario in engine.job["scenarios"]:
+
+    def one(scenario):
         out = engine.simulate([*seed, 12], p, scenario)
-        hit = (out["outcome"] & out["condition"]).reshape(outer, inner).sum(1)
         base = out["condition"].reshape(outer, inner).sum(1)
-        result[scenario] = np.where(base >= 20, hit / np.maximum(base, 1), np.nan)
-    return result
+        happened = {"outcome": out["outcome"]}
+        happened.update({k: np.isfinite(v) for k, v in out.items() if k.startswith("event:")})
+        result = {}
+        for key, value in happened.items():
+            hit = (value & out["condition"]).reshape(outer, inner).sum(1)
+            result[key] = np.where(base >= 20, hit / np.maximum(base, 1), np.nan)
+        return result
+
+    return [lambda s=s: one(s) for s in scenarios or engine.job["scenarios"]]
 
 
 def interval(values):
@@ -212,24 +298,110 @@ def interval(values):
     return {"low": float(lo), "high": float(hi)}
 
 
+def life_summary(engine, out, uncertain):
+    """Quantiles of every track over time, and how often and by when every event happens."""
+    kept, tracks, events = out["condition"], {}, {}
+    for key, value in out.items():
+        kind, _, name = key.partition(":")
+        if kind == "track":
+            q = np.quantile(value[kept], list(QUANTILES.values()), axis=0)
+            tracks[name] = {label: [float(v) for v in row] for label, row in zip(QUANTILES, q, strict=True)}
+        elif kind == "event":
+            when = np.sort(value[kept])
+            by_time = np.searchsorted(when, engine.times, side="right") / len(when)
+            events[name] = {
+                "probability": float(np.isfinite(when).mean()),
+                "interval": interval(uncertain[key]),
+                "by_time": [float(v) for v in by_time],
+            }
+    return tracks, events
+
+
 def run(job, base):
     engine = Engine(job, base)
     seed, n = [job["seed"]], job["n"]
     primary = job["primary"]
     p = engine.parameters(seed, n)
-    outs = {s: engine.simulate(seed, p, s) for s in job["scenarios"]}
+    outs = {s: engine.simulate(seed, p, s, paths=True) for s in job["scenarios"]}
+    # Everything below the main runs is independent, so it is listed first and then shared between processes.
+    personal = [s["name"] for s in engine.params if s["kind"] == "personal" and np.ptp(p[s["name"]]) > 0]
+    asked = {s["name"]: s["ask"] for s in engine.params if s.get("ask")}  # name -> where one answer ends and the next starts
+    medians = {name: float(np.quantile(p[name], 0.5, method="nearest")) for name in [*personal, *asked]}
+    tasks = nested(engine, seed, job["outer"], job["inner"])
+    if medians:
+        tasks += nested(engine, seed, job["outer"], job["inner"], hold=medians)
+    for name, cuts in asked.items():
+        for part in zip([None, *cuts], [*cuts, None], strict=True):
+            tasks += nested(engine, seed, job["outer"], job["inner"], within={name: part}, scenarios=[primary])
+
+    # One at a time, 10th vs 90th percentile, with common random numbers. Fewer lives are enough for a difference.
+    few = min(n, max(job.get("sweep", n), int(1000 / max(outs[primary]["condition"].mean(), 1e-6))))
+    base = {name: v[:few] for name, v in p.items()}
+
+    def at(name, value):
+        return lambda: probability(engine.simulate(seed, {**base, name: np.full(few, value)}, primary))
+
+    moves = []
+    for spec in engine.params:
+        name = spec["name"]
+        lo, hi = (float(v) for v in np.quantile(p[name], [0.1, 0.9]))
+        if lo == hi:
+            if len(np.unique(p[name])) == 1:
+                continue
+            lo, hi = float(p[name].min()), float(p[name].max())
+        moves.append((spec, lo, hi))
+        tasks += [at(name, lo), at(name, hi)]
+    grids = {name: np.unique(np.quantile(p[name], np.linspace(0.05, 0.95, 7))) for name in personal}
+    tasks += [at(name, v) for name, grid in grids.items() for v in grid]
+
+    done = iter(spread(tasks, min(4, os.cpu_count() or 1)))
+    everything = {s: next(done) for s in job["scenarios"]}
+    world = {s: next(done) for s in job["scenarios"]} if medians else everything
+    answers = []
+    for name, cuts in asked.items():
+        chosen, choices = np.searchsorted(cuts, p[name], side="right"), []
+        for k in range(len(cuts) + 1):
+            by_world, mine = next(done)["outcome"], outs[primary]["condition"] & (chosen == k)
+            choices.append(
+                {
+                    "share": float((chosen == k).mean()),
+                    "probability": probability({**outs[primary], "condition": mine}),  # so the answers add up to the whole
+                    "interval": interval(by_world),
+                }
+            )
+        answers.append({"parameter": name, "choices": choices})
+    sensitivity = [
+        {
+            "parameter": spec["name"],
+            "kind": spec["kind"],
+            "low_value": lo,
+            "high_value": hi,
+            "p_at_low": next(done),
+            "p_at_high": next(done),
+        }
+        for spec, lo, hi in moves
+    ]
+    sensitivity.sort(key=lambda s: -abs(s["p_at_high"] - s["p_at_low"]))
+    curves = [
+        {"parameter": name, "values": [float(v) for v in grid], "probabilities": [next(done) for _ in grid]}
+        for name, grid in grids.items()
+    ]
+
     scenarios = {}
     for name, out in outs.items():
         prob, kept = probability(out), out["condition"]
         metrics = {}
         for m in job["metrics"]:
-            q = np.quantile(out[m][kept], [0.05, 0.25, 0.5, 0.75, 0.95])
-            metrics[m] = dict(zip(("q05", "q25", "q50", "q75", "q95"), map(float, q), strict=True))
+            q = np.quantile(out[m][kept], list(QUANTILES.values()))
+            metrics[m] = dict(zip(QUANTILES, map(float, q), strict=True))
+        tracks, events = life_summary(engine, out, everything[name])
         scenarios[name] = {
             "probability": prob,
             "monte_carlo_ci": wilson(prob, int(kept.sum())),
             "condition_rate": float(kept.mean()),
             "metrics": metrics,
+            "tracks": tracks,
+            "events": events,
         }
 
     failed = []
@@ -238,59 +410,33 @@ def run(job, base):
         if not c["low"] <= got <= c["high"]:
             failed.append(f"{c['metric']} in {c['scenario']}: median {got:.4g} outside [{c['low']:g}, {c['high']:g}]")
 
-    # One at a time, 10th vs 90th percentile, with common random numbers.
-    sensitivity = []
-    for spec in engine.params:
-        name = spec["name"]
-        lo, hi = (float(v) for v in np.quantile(p[name], [0.1, 0.9]))
-        if lo == hi:
-            if len(np.unique(p[name])) == 1:
-                continue
-            lo, hi = float(p[name].min()), float(p[name].max())
-        at = []
-        for value in (lo, hi):
-            at.append(probability(engine.simulate(seed, {**p, name: np.full(n, value)}, primary)))
-        sensitivity.append(
-            {
-                "parameter": name,
-                "kind": spec["kind"],
-                "low_value": lo,
-                "high_value": hi,
-                "p_at_low": at[0],
-                "p_at_high": at[1],
-            }
-        )
-    sensitivity.sort(key=lambda s: -abs(s["p_at_high"] - s["p_at_low"]))
-
-    personal = [s["name"] for s in engine.params if s["kind"] == "personal" and np.ptp(p[s["name"]]) > 0]
-    curves = []
-    for name in personal:
-        grid = np.unique(np.quantile(p[name], np.linspace(0.05, 0.95, 7)))
-        probs = [probability(engine.simulate(seed, {**p, name: np.full(n, v)}, primary)) for v in grid]
-        curves.append({"parameter": name, "values": [float(v) for v in grid], "probabilities": probs})
-
-    everything = nested(engine, seed, job["outer"], job["inner"])
-    medians = {name: float(np.quantile(p[name], 0.5, method="nearest")) for name in personal}
-    world = nested(engine, seed, job["outer"], job["inner"], hold=medians) if personal else everything
-
     again = engine.parameters([job["seed"] + 1], n)
     second = probability(engine.simulate([job["seed"] + 1], again, primary))
 
-    samples = {f"{s}__{k}": v[: job["keep"]] for s, out in outs.items() for k, v in out.items()}
-    samples.update({f"nested__{s}": v for s, v in everything.items()})
+    samples = {}
+    for s, out in outs.items():
+        for k, v in out.items():
+            samples[f"{s}__{k}"] = v[: job["keep_lives"] if k.startswith("track:") else job["keep"]]
+        samples[f"nested__{s}"] = everything[s]["outcome"]
+    for name, cuts in asked.items():
+        samples[f"answer__{name}"] = np.searchsorted(cuts, p[name][: job["keep"]], side="right")
     result = {
         "seed": job["seed"],
         "n": n,
         "outer": job["outer"],
         "inner": job["inner"],
         "primary": primary,
+        "timeline": [float(t) for t in engine.times],
         "scenarios": scenarios,
         "second_seed_probability": second,
-        "probability_interval_all": interval(everything[primary]),
-        "probability_interval_world": interval(world[primary]),
-        "difference_intervals": {s: interval(everything[primary] - v) for s, v in everything.items() if s != primary},
+        "probability_interval_all": interval(everything[primary]["outcome"]),
+        "probability_interval_world": interval(world[primary]["outcome"]),
+        "difference_intervals": {
+            s: interval(everything[primary]["outcome"] - v["outcome"]) for s, v in everything.items() if s != primary
+        },
         "sensitivity": sensitivity,
         "personal_curves": curves,
+        "answers": answers,
         "failed_checks": failed,
         "unused_parameters": sorted({s["name"] for s in engine.params} - engine.read),
     }

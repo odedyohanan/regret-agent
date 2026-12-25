@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import sysconfig
@@ -127,12 +128,16 @@ def run_python(script: str, args: list[str], workdir: Path, timeout: int, unsafe
         "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1",
     }  # fmt: skip
     command = _wrap([sys.executable, "-I", str(workdir / script), *args], workdir, unsafe)
+    process = subprocess.Popen(
+        command, cwd=workdir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=limits,
+        start_new_session=True,
+    )  # fmt: skip
     try:
-        done = subprocess.run(
-            command, cwd=workdir, env=env, capture_output=True, text=True, timeout=timeout, preexec_fn=limits
-        )
+        out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)  # with any processes it started
+        process.communicate()
         raise SandboxError(f"timed out after {timeout}s") from None
-    if done.returncode:
-        raise SandboxError((done.stderr or f"exit code {done.returncode}")[-2500:])
-    return done.stdout
+    if process.returncode:
+        raise SandboxError((err or f"exit code {process.returncode}")[-2500:])
+    return out

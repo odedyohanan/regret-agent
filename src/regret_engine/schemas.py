@@ -14,6 +14,18 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# --- Interview --------------------------------------------------------------
+
+
+class InterviewQuestion(Strict):
+    question: str = Field(description="One plain question, answerable in a sentence")
+    why: str = Field(description="How the answer would change the simulated lives, in a few words")
+
+
+class InterviewTurn(Strict):
+    questions: list[InterviewQuestion] = Field(max_length=5, description="Empty when you know enough")
+
+
 # --- Hypothesis -------------------------------------------------------------
 
 
@@ -25,7 +37,7 @@ class PersonalInput(Strict):
     unit: str
     why_it_matters: str
     value: float | None = Field(None, description="Only if the user stated it; otherwise null. Never guess.")
-    stated_as: str | None = Field(None, description="The user's own words that give the value")
+    stated_as: str | None = Field(None, description="The user's own words that give the value, copied exactly")
 
 
 class Scenario(Strict):
@@ -45,6 +57,40 @@ class Variable(Strict):
     depends_on: list[Identifier] = Field(default_factory=list)
 
 
+class Timeline(Strict):
+    """The stretch of life that is simulated, in decimal years."""
+
+    start: float
+    end: float = Field(description="May lie after the as-of date if the question looks ahead")
+    step: float = Field(gt=0, description="Years between points, e.g. 0.25")
+
+    @model_validator(mode="after")
+    def _size(self):
+        if not self.start < self.end or not 4 <= len(self.points) <= 121:
+            raise ValueError("start must be before end, with 4 to 121 points between them")
+        return self
+
+    @property
+    def points(self) -> list[float]:
+        count = int((self.end - self.start) / self.step + 1e-6)
+        return [round(self.start + k * self.step, 6) for k in range(count + 1)]
+
+
+class Track(Strict):
+    """One side of a life, followed over time in every scenario."""
+
+    name: Identifier
+    description: str
+    unit: str
+
+
+class LifeEvent(Strict):
+    """A turning point that happens at some moment in a life, or never."""
+
+    name: Identifier
+    description: str = Field(description="Precise enough to say when it happened")
+
+
 class Hypothesis(Strict):
     question: str
     outcome: str = Field(description="Precise, measurable, yes/no at the as-of date")
@@ -54,6 +100,10 @@ class Hypothesis(Strict):
     )
     as_of: str
     scenarios: list[Scenario] = Field(min_length=2, max_length=4)
+    # Optional only so that experiments saved before life paths existed still load; see FramedHypothesis.
+    timeline: Timeline | None = None
+    tracks: list[Track] = Field(default_factory=list)
+    events: list[LifeEvent] = Field(default_factory=list)
     variables: list[Variable] = Field(min_length=1)
     personal_inputs: list[PersonalInput] = Field(max_length=10)
     interpretation_choices: list[str] = Field(description="Ambiguities in the question and how each was resolved")
@@ -73,11 +123,22 @@ class Hypothesis(Strict):
         inputs = [p.name for p in self.personal_inputs]
         if len(set(inputs)) != len(inputs):
             raise ValueError("personal input names must be unique")
+        lives = [x.name for x in (*self.tracks, *self.events)]
+        if len(set(lives)) != len(lives) or {"outcome", "condition", "paths", "events"} & set(lives):
+            raise ValueError("track and event names must be unique and not outcome, condition, paths or events")
         return self
 
     @property
     def counterfactual(self) -> Scenario:
         return next(s for s in self.scenarios if s.role == "counterfactual")
+
+
+class FramedHypothesis(Hypothesis):
+    """What the framing step must return."""
+
+    timeline: Timeline
+    tracks: list[Track] = Field(min_length=1, max_length=4, description="What this person would care about over time")
+    events: list[LifeEvent] = Field(min_length=1, max_length=6, description="Turning points, good and bad")
 
 
 # --- Research ---------------------------------------------------------------
@@ -260,6 +321,29 @@ class Distribution(Strict):
         return self
 
 
+class Choice(Strict):
+    answer: str = Field(description="In the person's own kind of words, e.g. a past experience or reaction")
+    up_to: float | None = Field(description="Upper end of the parameter range this answer stands for; null for the last")
+
+
+class PersonalQuestion(Strict):
+    """Lets the person narrow an assumption about themselves. The answers split its range from low to high."""
+
+    question: str = Field(description="Plain, about the person, answerable from their own experience")
+    choices: list[Choice] = Field(min_length=2, max_length=5)
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        cuts = [c.up_to for c in self.choices]
+        if cuts[-1] is not None or None in cuts[:-1] or sorted(set(cuts[:-1])) != cuts[:-1]:
+            raise ValueError("choices must have rising up_to values, and null only for the last")
+        return self
+
+    @property
+    def cuts(self) -> list[float]:
+        return [c.up_to for c in self.choices[:-1]]
+
+
 class Parameter(Strict):
     name: Identifier
     description: str
@@ -277,9 +361,14 @@ class Parameter(Strict):
     distribution: Distribution | None = None
     evidence_ids: list[str] = Field(default_factory=list)
     rationale: str
+    ask: PersonalQuestion | None = Field(
+        None, description="Only for an assumption about this very person that they could judge better than any source"
+    )
 
     @model_validator(mode="after")
     def _consistent(self):
+        if self.ask and (self.kind != "assumption" or self.distribution.family in ("fixed", "bernoulli")):
+            raise ValueError(f"{self.name}: only an assumption with a continuous distribution can have 'ask'")
         if (self.kind == "estimated") != (self.distribution is None):
             raise ValueError(f"{self.name}: distribution must be null if and only if kind is 'estimated'")
         if self.kind in ("evidence", "estimated") and not self.evidence_ids:
@@ -363,6 +452,48 @@ class ModelProposal(Strict):
     changes: list[str] = Field(default_factory=list, description="On revision: what changed and which issue it answers")
 
 
+class CodeEdit(Strict):
+    old: str = Field(min_length=1, description="Exact text that occurs once in the current code")
+    new: str
+
+
+class ModelRevision(Strict):
+    """Changes to the current spec and code. Leave out, or null, whatever stays as it is."""
+
+    code_edits: list[CodeEdit] = Field(default_factory=list, description="Applied in order")
+    code: str | None = Field(None, description="The whole program, only if most of it changes")
+    set_parameters: list[Parameter] = Field(default_factory=list, description="Parameters to add or replace, by name")
+    drop_parameters: list[Identifier] = Field(default_factory=list)
+    approach: str | None = None
+    correlations: list[Correlation] | None = None
+    dependencies: list[Edge] | None = None
+    datasets: list[str] | None = None
+    metrics: dict[Identifier, str] | None = None
+    checks: list[PlausibilityCheck] | None = None
+    limitations: list[str] | None = None
+    changes: list[str] = Field(description="What changed and which problem it answers")
+
+    def apply(self, current: ModelProposal) -> ModelProposal:
+        """The revised proposal. Raises ValueError if an edit does not fit or the result is invalid."""
+        code = self.code or current.code
+        for k, edit in enumerate(self.code_edits, 1):
+            if (found := code.count(edit.old)) != 1:
+                raise ValueError(f"code edit {k}: its old text occurs {found} times, not once: {edit.old[:120]!r}")
+            code = code.replace(edit.old, edit.new)
+        spec = current.spec.model_dump()
+        parameters = {p["name"]: p for p in spec["parameters"]}
+        if unknown := sorted(set(self.drop_parameters) - set(parameters)):
+            raise ValueError(f"cannot drop unknown parameters {unknown}")
+        for name in self.drop_parameters:
+            del parameters[name]
+        parameters.update({p.name: p.model_dump() for p in self.set_parameters})
+        spec["parameters"] = list(parameters.values())
+        for field in ("approach", "correlations", "dependencies", "datasets", "metrics", "checks", "limitations"):
+            if getattr(self, field) is not None:
+                spec[field] = self.model_dump(include={field})[field]
+        return ModelProposal.model_validate({"spec": spec, "code": code, "changes": self.changes})
+
+
 # --- Results ----------------------------------------------------------------
 
 
@@ -383,11 +514,21 @@ class MetricSummary(Strict):
     q95: float
 
 
+class EventResult(Strict):
+    probability: float = Field(ge=0, le=1, description="Share of lives in which it happens by the end")
+    interval: Interval = Field(description="90% range of that probability over everything unknown")
+    by_time: list[float] = Field(description="Share of lives in which it has happened by each time")
+
+
 class ScenarioResult(Strict):
     probability: float = Field(ge=0, le=1)
     monte_carlo_ci: Interval
     condition_rate: float = Field(ge=0, le=1, description="Share of simulated lives meeting the population condition")
     metrics: dict[str, MetricSummary]
+    tracks: dict[str, dict[str, list[float]]] = Field(
+        default_factory=dict, description="Track -> quantile (q05, q25, q50, q75, q95) -> value at each time"
+    )
+    events: dict[str, EventResult] = Field(default_factory=dict)
 
 
 class Sensitivity(Strict):
@@ -409,12 +550,24 @@ class PersonalCurve(Strict):
     probabilities: list[float]
 
 
+class AnswerEffect(Strict):
+    share: float = Field(description="Weight of this answer in the assumed range")
+    probability: float
+    interval: Interval = Field(description="90% range over everything else unknown")
+
+
+class PersonalAnswers(Strict):
+    parameter: str
+    choices: list[AnswerEffect]
+
+
 class SimulationResult(Strict):
     seed: int
     n: int
     outer: int
     inner: int
     primary: str
+    timeline: list[float] = Field(default_factory=list)
     scenarios: dict[str, ScenarioResult]
     second_seed_probability: float
     probability_interval_all: Interval = Field(description="90% range of the probability over everything unknown")
@@ -422,6 +575,7 @@ class SimulationResult(Strict):
     difference_intervals: dict[str, Interval] = Field(description="90% range of primary minus each other scenario")
     sensitivity: list[Sensitivity]
     personal_curves: list[PersonalCurve]
+    answers: list[PersonalAnswers] = Field(default_factory=list)
     failed_checks: list[str]
     unused_parameters: list[str]
 

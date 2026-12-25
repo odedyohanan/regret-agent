@@ -10,7 +10,7 @@ from regret_engine import modeling
 from regret_engine.cli import main
 from regret_engine.llm import LLM, BudgetExceeded, FileBridgeProvider, LLMError, Reply
 from regret_engine.pipeline import run_experiment
-from regret_engine.schemas import Critique, EvidenceRegistry
+from regret_engine.schemas import Critique, EvidenceRegistry, FramedHypothesis, ModelProposal, ModelRevision
 
 from .conftest import ACCEPT, Scripted, hypothesis, personal, plan, research
 
@@ -39,7 +39,11 @@ def simulate(rng, n, p, data, scenario):
     years = p["end"] - scenario["start"]
     shock = rng.normal(0, 1, n) * p["noise"] * np.sqrt(years)
     ratio = np.exp(p["mean_rate"] * years + shock) * p["effort"]
-    return {"outcome": ratio >= p["target"], "ratio": ratio}
+    time = data["timeline"]["time"]
+    level = 1 + (ratio - 1)[:, None] * (time - time[0]) / (time[-1] - time[0])
+    crossed = level >= p["target"][:, None]
+    when = np.where(crossed.any(1), time[crossed.argmax(1)], np.inf)
+    return {"outcome": ratio >= p["target"], "ratio": ratio, "paths": {"level": level}, "events": {"crossing": when}}
 """
     return {
         "spec": {
@@ -76,7 +80,11 @@ def simulate(rng, n, p, data, scenario):
         present &= rng.random(n) >= p["leave_share"] / 100
         left += present
     joined = rng.random(n) < p["join"]
-    return {"outcome": present, "condition": joined, "seasons_stayed": left}
+    time = data["timeline"]["time"]
+    level = np.minimum(left[:, None], time - time[0])
+    when = np.where(present, np.inf, time[0] + left)
+    return {"outcome": present, "condition": joined, "seasons_stayed": left,
+            "paths": {"level": level}, "events": {"crossing": when}}
 """
     return {
         "spec": {
@@ -125,12 +133,15 @@ def test_unknown_personal_input_gives_a_conditional_answer(tmp_path, store, budg
         "simulation/model.py",
         "simulation/spec.json",
         "simulation/result.json",
+        "lives.html",
+        "figures/lives.png",
         "figures/probability.png",
         "figures/personal.png",
     ):
         assert (root / name).exists(), name
     report = (root / "report.md").read_text()
     assert "Synthetic test data" in report and "**not given**" in report and "{" not in report.split("## Evidence")[0]
+    assert "nan" not in report.lower().split("## model")[0]
     critic = next(p for role, p in provider.prompts if role == "critic")
     p = json.loads((root / "simulation/result.json").read_text())["scenarios"]["changed"]["probability"]
     assert f"{p:.4f}"[:6] not in critic and '"probability"' not in critic.split("Reply with one JSON")[0]
@@ -224,16 +235,16 @@ def test_critique_drives_revision_and_follow_up_research(tmp_path, store, budget
     assert (root / "model/v2/result.json").exists() and not (root / "model/v3").exists()
     ids = {e["id"] for e in json.loads((root / "evidence.json").read_text())["items"]}
     assert "rate_series__more" in ids
-    assert "Current model, version 1" in [p for r, p in provider.prompts if r == "model"][1]
+    assert "Diagnostics of version 1" in [p for r, p in provider.prompts if r == "revise"][0]
 
 
 def test_runtime_failure_is_repaired(tmp_path, store, budget):
     broken = growth_model()
-    broken["code"] = broken["code"].replace('"ratio": ratio}', '"ratio": ratio / 0}')
+    broken["code"] = broken["code"].replace('"ratio": ratio,', '"ratio": ratio / 0,')
     provider = growth(model=[broken, growth_model()])
     _, verdict = run(tmp_path, store, budget, provider)
     assert verdict.status == "conditional_estimate"
-    assert "NaN or infinity" in [p for r, p in provider.prompts if r == "model"][1]
+    assert "NaN or infinity" in [p for r, p in provider.prompts if r == "revise"][0]
 
 
 def edit(**changes):
@@ -280,3 +291,222 @@ def test_file_bridge_reuses_answers(tmp_path):
     request = next((tmp_path / "requests").glob("*.md"))
     (tmp_path / "responses" / f"{request.stem}.json").write_text('{"a": 1}')
     assert bridge.generate("s", "p") == Reply('{"a": 1}')
+
+
+def test_lives_agree_with_the_outcome_and_with_theory(tmp_path, store, budget):
+    provider = Scripted(frame=hypothesis([], {"seasons": 2}, {"seasons": 5}), plan=plan(), research=research(),
+                        model=attrition_model(), critic=ACCEPT)  # fmt: skip
+    root, _ = run(tmp_path, store, budget, provider)
+    result = modeling.SimulationResult.model_validate_json((root / "simulation/result.json").read_text())
+    for scenario, seasons in (("changed", 2), ("actual", 5)):
+        r = result.scenarios[scenario]
+        event = r.events["crossing"]
+        assert abs(event.probability - (1 - r.probability)) < 1e-9  # leaving is the opposite of still being there
+        assert event.interval.low <= event.probability <= event.interval.high
+        # 2018 is the first season, so by 2018 + k at most k + 1 seasons have been survived
+        expected = [1 - 0.825 ** min(k + 1, seasons) for k in range(7)]
+        assert np.allclose(event.by_time, expected, atol=0.04)
+        assert all(len(v) == 7 for v in r.tracks["level"].values())
+    page = (root / "lives.html").read_text()
+    assert "/*DATA*/null" not in page and '"times": [2018.0' in page
+
+
+@pytest.mark.parametrize(
+    "old,new,message",
+    [
+        ('"events": {"crossing": when}', '"events": {}', "events has"),
+        ('{"level": level}', '{"level": level[:, 1:]}', "expected (4000, 7)"),
+        ('{"crossing": when}', '{"crossing": when * np.nan}', "use inf for never"),
+    ],
+)
+def test_malformed_lives_are_sent_back(tmp_path, store, budget, old, new, message):
+    broken = growth_model()
+    assert old in broken["code"]
+    broken["code"] = broken["code"].replace(old, new)
+    provider = growth(model=[broken, growth_model()])
+    _, verdict = run(tmp_path, store, budget, provider)
+    assert verdict.status == "conditional_estimate"
+    assert message in [p for r, p in provider.prompts if r == "revise"][0]
+
+
+def test_interview_feeds_the_framing_and_stays_out_of_research(tmp_path, store, budget):
+    ask = {"questions": [{"question": "How hard did you try?", "why": "effort"}]}
+    frame = hypothesis([personal("effort", 1.1)], {"start": 2018}, {"start": 2021})
+    frame["personal_inputs"][0]["stated_as"] = "about 1.1 of normal"
+    provider = growth(frame=frame, interview=[ask, {"questions": []}])
+    root, verdict = run(tmp_path, store, budget, provider, answer=lambda turn: ["About 1.1 of normal, I think"])
+    assert json.loads((root / "hypothesis.json").read_text())["personal_inputs"][0]["value"] == 1.1
+    assert verdict.status == "estimate"
+    assert "Answer: About 1.1" in next(p for r, p in provider.prompts if r == "frame")
+    assert not any("1.1 of normal" in p for r, p in provider.prompts if r in ("plan", "research"))
+
+
+def test_skipping_every_question_ends_the_interview(tmp_path, store, budget):
+    provider = growth(interview={"questions": [{"question": "q", "why": "w"}]})
+    run(tmp_path, store, budget, provider, answer=lambda turn: [""])
+    assert sum(r == "interview" for r, _ in provider.prompts) == 1
+
+
+def test_experiments_from_before_life_paths_still_load():
+    old = hypothesis([], {"a": 1}, {"a": 2})
+    for key in ("timeline", "tracks", "events"):
+        del old[key]
+    assert modeling.Hypothesis.model_validate(old).tracks == []
+    with pytest.raises(ValueError):
+        FramedHypothesis.model_validate(old)
+
+
+def test_revision_edits_only_what_it_names():
+    current = ModelProposal.model_validate(growth_model())
+    change = {
+        "code_edits": [{"old": "rng.normal(0, 1, n)", "new": "rng.standard_normal(n)"}],
+        "set_parameters": [param("noise", "assumption", "uniform", low=0.1, high=0.2)],
+        "changes": ["c"],
+    }
+    after = ModelRevision.model_validate(change).apply(current)
+    assert "standard_normal" in after.code and after.spec.metrics == current.spec.metrics
+    assert [p.name for p in after.spec.parameters] == [p.name for p in current.spec.parameters]
+    assert after.spec.parameters[3].distribution.args == {"low": 0.1, "high": 0.2}
+    assert "normal(0, 1, n)" in current.code
+    for bad in ({"code_edits": [{"old": "p[", "new": ""}]}, {"drop_parameters": ["ghost"]}):
+        with pytest.raises(ValueError):
+            ModelRevision.model_validate({**bad, "changes": []}).apply(current)
+
+
+def test_revision_that_does_not_fit_is_sent_back(tmp_path, store, budget):
+    broken = growth_model()
+    broken["code"] = broken["code"].replace('"ratio": ratio,', '"ratio": ratio / 0,')
+    fix = {"code_edits": [{"old": "ratio / 0", "new": "ratio"}], "changes": ["no division"]}
+    miss = {"code_edits": [{"old": "not there", "new": ""}], "changes": []}
+    provider = growth(model=broken, revise=[miss, fix])
+    root, verdict = run(tmp_path, store, budget, provider)
+    assert verdict.status == "conditional_estimate"
+    asked = [p for r, p in provider.prompts if r == "revise"]
+    assert len(asked) == 2 and "occurs 0 times" in asked[1]
+    assert json.loads((root / "simulation/changes.json").read_text()) == ["no division"]
+
+
+def test_too_many_parameters_are_refused(tmp_path, store, budget):
+    root, _ = run(tmp_path, store, budget, growth())
+    registry = EvidenceRegistry.model_validate_json((root / "evidence.json").read_text())
+    h = modeling.Hypothesis.model_validate_json((root / "hypothesis.json").read_text())
+    model = growth_model()
+    model["spec"]["parameters"] += [param(f"x{k}", "assumption", "uniform", low=0, high=1) for k in range(60)]
+    problems = modeling.validate_proposal(ModelProposal.model_validate(model), h, registry)
+    assert any("65 parameters" in p for p in problems)
+
+
+def test_unaffordable_revision_leaves_the_reviewed_model(tmp_path, store, budget):
+    issue = {"severity": "major", "location": "x", "problem": "p", "fix": "f"}
+    provider = growth(critic={"main_diagnosis": "bad", "issues": [issue], "decision": "revise"})
+    tight = budget.model_copy(update={"tokens": 1000, "research_token_share": 0.9, "review_token_share": 0.5})
+    root, verdict = run(tmp_path, store, tight, provider)
+    assert not (root / "model/v2").exists() and "never reviewed" not in " ".join(verdict.reasons)
+    assert "review budget ran out" in (root / "report.md").read_text()
+
+
+def test_work_is_shared_without_changing_the_answers():
+    from regret_engine.runner import spread
+
+    tasks = [lambda k=k: k * k for k in range(11)]
+    assert spread(tasks, 4) == spread(tasks, 1) == [k * k for k in range(11)]
+    with pytest.raises(ValueError, match="ZeroDivisionError"):
+        spread([lambda: 1, lambda: 1 / 0], 2)
+
+
+def asking_model():
+    """The growth model with its effort turned from a personal input into an assumption the person can narrow."""
+    model = growth_model()
+    model["spec"]["parameters"][2] = param("effort", "assumption", "uniform", low=0.5, high=1.5) | {
+        "ask": {
+            "question": "How hard do you usually try?",
+            "choices": [
+                {"answer": "Hardly", "up_to": 0.8},
+                {"answer": "Normally", "up_to": 1.2},
+                {"answer": "Very", "up_to": None},
+            ],
+        }
+    }
+    return model
+
+
+def asking(**kw):
+    return growth(frame=hypothesis([], {"start": 2018}, {"start": 2021}), model=asking_model(), **kw)
+
+
+def test_unknown_only_the_person_can_settle_is_shown_by_answer(tmp_path, store, budget, capsys):
+    root, verdict = run(tmp_path, store, budget, asking())
+    assert verdict.status == "conditional_estimate" and "How hard do you usually try?" in verdict.reasons[0]
+    result = modeling.SimulationResult.model_validate_json((root / "simulation/result.json").read_text())
+    choices = result.answers[0].choices
+    assert [round(c.share, 1) for c in choices] == [0.3, 0.4, 0.3]
+    assert choices[0].probability < choices[1].probability < choices[2].probability
+    # the answers are parts of one assumption, so together they give the overall probability
+    whole = sum(c.share * c.probability for c in choices)
+    assert abs(whole - result.scenarios["changed"].probability) < 1e-9
+    report = (root / "report.md").read_text()
+    assert "| 3 | Very |" in report and '"of": [' in (root / "lives.html").read_text()
+    capsys.readouterr()
+    assert main(["rerun", str(root), "--answer", "effort=3"]) == 0
+    now = float(capsys.readouterr().out.split("before, ")[1].split()[0])
+    assert abs(now - choices[2].probability) < 0.03
+    assert main(["rerun", str(root), "--answer", "effort=4"]) == 1 and "effort=2  Normally" in capsys.readouterr().err
+
+
+def test_answering_narrows_the_result_and_the_report_can_be_rebuilt(tmp_path, store, budget):
+    seen = []
+
+    def choose(parameters):
+        seen.extend(p.name for p in parameters)
+        return {"effort": 2}
+
+    root, verdict = run(tmp_path, store, budget, asking(), choose=choose)
+    assert seen == ["effort"] and verdict.status == "estimate"
+    result = modeling.SimulationResult.model_validate_json((root / "simulation/result.json").read_text())
+    assert result.answers == [] and result.scenarios["changed"].probability > 0.8
+    original = (root / "report.md").read_text()
+    assert "How hard do you usually try? **Very**" in original
+    assert main(["report", str(root)]) == 0 and (root / "report.md").read_text() == original
+
+
+def test_wide_ignorance_about_the_world_still_refuses_despite_a_question(tmp_path, store, budget):
+    model = asking_model()
+    model["spec"]["parameters"].append(param("mystery", "assumption", "uniform", low=0.2, high=3))
+    model["code"] = model["code"].replace('* p["effort"]', '* p["effort"] * p["mystery"]')
+    provider = asking()
+    provider.replies["model"] = model
+    assert run(tmp_path, store, budget, provider)[1].status == "insufficient_evidence"
+
+
+def test_questions_only_for_continuous_assumptions_with_real_answers(tmp_path, store, budget):
+    ask = asking_model()["spec"]["parameters"][2]["ask"]
+    for bad in (param("x", "definition", "fixed", value=1), param("x", "assumption", "bernoulli", prob=0.5)):
+        with pytest.raises(ValueError, match="only an assumption"):
+            modeling.Parameter.model_validate(bad | {"ask": ask})
+    root, _ = run(tmp_path, store, budget, asking())
+    registry = EvidenceRegistry.model_validate_json((root / "evidence.json").read_text())
+    h = modeling.Hypothesis.model_validate_json((root / "hypothesis.json").read_text())
+    model = asking_model()
+    model["spec"]["parameters"][2]["ask"]["choices"][0]["up_to"] = 0.1  # below the whole range
+    problems = modeling.validate_proposal(ModelProposal.model_validate(model), h, registry)
+    assert any("at least 3%" in p for p in problems)
+
+
+def test_a_new_run_can_reuse_evidence_and_continue_the_model(tmp_path, store, budget):
+    first, _ = run(tmp_path, store, budget, growth())
+    before = {p: p.read_bytes() for p in first.rglob("*") if p.is_file()}
+    provider = growth()
+    again = tmp_path / "again"
+    run_experiment("synthetic?", again, provider, budget, as_of=date(2024, 1, 1), quiet=True, reuse=first)
+    assert (again / "documents").exists() and (again / "report.md").exists()
+    assert {r for r, _ in provider.prompts} == {"revise", "critic"}
+    assert (again / "model/v2/result.json").exists() and not (first / "model/v2").exists()
+    assert before == {p: p.read_bytes() for p in first.rglob("*") if p.is_file()}
+
+
+def test_accepted_model_that_fails_its_checks_gets_another_round(tmp_path, store, budget):
+    failing = growth_model()
+    failing["spec"]["checks"][0] |= {"low": 50, "high": 60}
+    fixed = {"checks": growth_model()["spec"]["checks"], "changes": ["c"]}
+    root, verdict = run(tmp_path, store, budget, growth(model=failing, revise=fixed))
+    assert (root / "model/v2").exists() and verdict.status == "conditional_estimate"

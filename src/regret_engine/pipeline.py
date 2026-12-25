@@ -14,10 +14,10 @@ from . import prompts
 from .config import Budget
 from .llm import LLM, BudgetExceeded, LLMError, Provider
 from .log import Log
-from .modeling import Attempt, ModelFailed, propose, review
+from .modeling import Attempt, ModelFailed, execute, load_attempts, narrow, open_questions, propose, review
 from .report import write_report
 from .research import ResearchAgent, run_research
-from .schemas import EvidenceRegistry, Hypothesis, ResearchPlan, Verdict
+from .schemas import EvidenceRegistry, FramedHypothesis, Hypothesis, InterviewTurn, Parameter, ResearchPlan, Verdict
 from .web import DocumentStore
 
 
@@ -32,6 +32,32 @@ def save(path: Path, value: BaseModel | dict | list) -> None:
     path.write_text(text)
 
 
+def interview(question: str, context: str, as_of: date, llm: LLM, answer: Callable[[InterviewTurn], list[str]],
+              rounds: int) -> str:  # fmt: skip
+    """Let the LLM ask the user what it needs. Returns the context with the conversation added."""
+    for left in range(rounds, 0, -1):
+        prompt = (
+            f"Question: {question}\nAs-of date: {as_of.isoformat()}\nSo far they said:\n{context or 'nothing'}\n\n"
+            f"Turns left, this one included: {left}"
+        )
+        turn = llm.complete("interview", prompts.INTERVIEW, prompt, InterviewTurn)
+        if not turn.questions:
+            break
+        replies = answer(turn)
+        if not any(replies):
+            break  # they would rather not go on
+        for asked, reply in zip(turn.questions, replies, strict=True):
+            context += f"\nAsked: {asked.question}\nAnswer: {reply or '(skipped)'}"
+    return context.strip()
+
+
+def _said(quote: str | None, context: str) -> bool:
+    def plain(text):
+        return " ".join(text.lower().split()).strip(" .\"'")
+
+    return bool(quote and plain(quote)) and plain(quote) in plain(context)
+
+
 def frame(question: str, context: str, inputs: dict[str, float], as_of: date, llm: LLM) -> Hypothesis:
     stated = "\n".join(f"{k} = {v:g}" for k, v in inputs.items()) or "none"
     prompt = (
@@ -39,11 +65,12 @@ def frame(question: str, context: str, inputs: dict[str, float], as_of: date, ll
         f"What the user says about themselves: {context or 'nothing'}\n"
         f"Inputs supplied by name (use these exact names): {stated}"
     )
-    hypothesis = llm.complete("frame", prompts.FRAME, prompt, Hypothesis)
+    hypothesis = llm.complete("frame", prompts.FRAME, prompt, FramedHypothesis)
+    hypothesis.as_of = as_of.isoformat()
     for item in hypothesis.personal_inputs:
         if item.name in inputs:
             item.value, item.stated_as = inputs[item.name], "supplied as a named input"
-        elif item.value is not None and not (context and item.stated_as):
+        elif item.value is not None and not _said(item.stated_as, f"{question} {context}"):
             item.value = item.stated_as = None  # the model may not invent personal facts
     return hypothesis
 
@@ -90,11 +117,40 @@ def judge(hypothesis: Hypothesis, registry: EvidenceRegistry, final: Attempt | N
             reasons.append(
                 f"Depends on {curve.parameter}, which was not given: {low:.0%} to {high:.0%} across its range."
             )
+    questions = {p.name: p.ask.question for p in final.proposal.spec.parameters if p.ask}
+    for a in result.answers:
+        low, high = (f(c.probability for c in a.choices) for f in (min, max))
+        if high - low >= budget.personal_effect:
+            reasons.append(f"Depends on your answer to “{questions[a.parameter]}”: {low:.0%} to {high:.0%}.")
     if result.probability_interval_all.width - world.width >= budget.personal_effect:
         reasons.append("The personal inputs that were not given jointly widen the range considerably.")
     if reasons:
         return Verdict(status="conditional_estimate", reasons=reasons)
     return Verdict(status="estimate", reasons=["All reliability rules passed."])
+
+
+def reopen(source: Path, root: Path) -> None:
+    """Start a new experiment from the framing, evidence and models of an earlier one, which stays untouched."""
+    for name in ("hypothesis.json", "research_plan.json", "evidence.json"):
+        shutil.copy(source / name, root / name)
+    for name in ("data", "documents", "extraction", "model"):
+        if (source / name).exists():
+            shutil.copytree(source / name, root / name)
+
+
+def ask_about_the_person(final: Attempt, root: Path, budget: Budget, choose, log: Log) -> None:
+    """Put the questions that decide the result to the person, and simulate again with what they say."""
+    questions = open_questions(final, budget.ask_effect)
+    final.answers = {k: v for k, v in choose(questions).items() if v is not None} if questions else {}
+    if not final.answers:
+        return
+    folder = root / "simulation"
+    job = json.loads((folder / "job.json").read_text())
+    narrow(job, final.answers)
+    save(folder / "job.json", job)
+    final.result = execute(folder, budget)
+    save(root / "answers.json", final.answers)
+    log.event("answered", questions=", ".join(final.answers))
 
 
 def run_experiment(
@@ -106,52 +162,73 @@ def run_experiment(
     inputs: dict[str, float] | None = None,
     as_of: date | None = None,
     ask: Callable[[Hypothesis], None] | None = None,
+    answer: Callable[[InterviewTurn], list[str]] | None = None,
+    choose: Callable[[list[Parameter]], dict[str, int | None]] | None = None,
+    reuse: Path | None = None,
     store: DocumentStore | None = None,
     quiet: bool = False,
     researcher: str = "loop",
     agent_model: str | None = None,
 ) -> Verdict:
     root.mkdir(parents=True, exist_ok=True)
+    if reuse:
+        reopen(reuse, root)  # before the document store opens its folder
+        answer = ask = None
     as_of, inputs = as_of or date.today(), inputs or {}
     log = Log(root / "log.jsonl", quiet)
     llm = LLM(provider, budget.tokens, log, root / "llm_calls")
     store = store or DocumentStore(root / "documents", unsafe=budget.unsafe)
+    log.event("start", question=question, provider=provider.name)
+    if answer:
+        context = interview(question, context, as_of, llm, answer, budget.interview_rounds)
     save(root / "request.json", {"question": question, "context": context, "inputs": inputs,
                                  "as_of": as_of.isoformat(), "provider": provider.name,
                                  "researcher": researcher, "budget": budget.model_dump()})  # fmt: skip
-    log.event("start", question=question, provider=provider.name)
 
-    hypothesis = frame(question, context, inputs, as_of, llm)
+    if reuse:
+        hypothesis = Hypothesis.model_validate_json((root / "hypothesis.json").read_text())
+    else:
+        hypothesis = frame(question, context, inputs, as_of, llm)
     if ask:
         ask(hypothesis)
     save(root / "hypothesis.json", hypothesis)
     missing = [i.name for i in hypothesis.personal_inputs if i.value is None]
     log.event("framed", scenarios=len(hypothesis.scenarios), missing_inputs=", ".join(missing) or "none")
 
-    plan = make_plan(hypothesis, llm, budget.max_tasks)
-    save(root / "research_plan.json", plan)
-    log.event("planned", tasks=", ".join(t.id for t in plan.tasks))
+    if reuse:
+        registry = EvidenceRegistry.model_validate_json((root / "evidence.json").read_text())
+        log.event("reused", source=str(reuse), evidence=len(registry.items))
+    else:
+        plan = make_plan(hypothesis, llm, budget.max_tasks)
+        save(root / "research_plan.json", plan)
+        log.event("planned", tasks=", ".join(t.id for t in plan.tasks))
+        registry = EvidenceRegistry()
 
-    registry = EvidenceRegistry()
-
-    def make_agent(task):
-        common = (task, llm, store, root, decimal_year(as_of), budget.research_steps, log, budget.research_token_share)
+    def make_agent(task, allowance):
+        common = (task, llm.slice(allowance), store, root, decimal_year(as_of), budget.research_steps, log)
         if researcher == "agent-sdk":
             from .sdk_research import SdkResearchAgent
 
             return SdkResearchAgent(*common, turns=budget.agent_turns, model=agent_model)
         return ResearchAgent(*common)
 
-    def research(tasks):
-        run_research([make_agent(t) for t in tasks], registry, budget.workers)
+    def research(tasks, share):
+        allowance = int(budget.tokens * budget.research_token_share * share / len(tasks))
+        run_research([make_agent(t, allowance) for t in tasks], registry, budget.workers)
         save(root / "evidence.json", registry)
 
-    research(plan.tasks)
+    first = 0.7 if budget.research_rounds > 1 else 1.0
+    if not reuse:
+        research(plan.tasks, first)
 
-    attempts: list[Attempt] = []
+    attempts: list[Attempt] = load_attempts(root)
+    start = attempts[-1].version if attempts else 0
     rounds_left, notes = budget.research_rounds - 1, []
     try:
-        for version in range(1, budget.model_rounds + 1):
+        if attempts and attempts[-1].critique is None:
+            attempts[-1].critique = review(hypothesis, registry, attempts[-1], llm, False, attempts[:-1])
+            save(attempts[-1].folder / "critique.json", attempts[-1].critique)
+        for version in range(start + 1, start + budget.model_rounds + 1):
             attempts.append(
                 propose(hypothesis, registry, llm, root, budget, log, version, attempts[-1] if attempts else None)
             )
@@ -161,13 +238,14 @@ def run_experiment(
             log.event(
                 "reviewed", version=version, decision=current.critique.decision, issues=len(current.critique.issues)
             )
-            if current.critique.decision != "revise":
+            settled = current.critique.decision == "accept" and not current.result.failed_checks
+            if settled or current.critique.decision == "insufficient":
                 break
             done = {o.task.id for o in registry.outcomes}
             extra = [t for t in current.critique.follow_up_research if t.id not in done]
-            if extra and rounds_left > 0 and version < budget.model_rounds:
+            if extra and rounds_left > 0 and version < start + budget.model_rounds:
                 rounds_left -= 1
-                research(extra)
+                research(extra, (1 - first) / (budget.research_rounds - 1))
     except (ModelFailed, BudgetExceeded, LLMError) as exc:
         notes.append(f"Modelling stopped early: {exc}")
         log.event("modelling_stopped", reason=str(exc)[:500])
@@ -175,6 +253,8 @@ def run_experiment(
     final = attempts[-1] if attempts else None
     if final:
         shutil.copytree(final.folder, root / "simulation", dirs_exist_ok=True)
+        if choose:
+            ask_about_the_person(final, root, budget, choose, log)
         save(root / "sensitivity.json", {
             "sensitivity": [s.model_dump() | {"swing": s.swing} for s in final.result.sensitivity],
             "personal_curves": [c.model_dump() for c in final.result.personal_curves],

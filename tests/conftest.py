@@ -49,13 +49,20 @@ class Scripted:
         from regret_engine import prompts
 
         role = {
+            prompts.INTERVIEW: "interview",
             prompts.FRAME: "frame",
             prompts.PLAN: "plan",
             prompts.RESEARCH: "research",
             prompts.MODEL: "model",
+            prompts.REVISE: "revise",
             prompts.CRITIC: "critic",
         }[system]
         self.prompts.append((role, prompt))
+        if role == "revise" and "revise" not in self.replies:  # take the next complete model, as a revision
+            full = self.replies["model"]
+            full = (full.pop(0) if len(full) > 1 else full[0]) if isinstance(full, list) else full
+            reply = {"code": full["code"], "set_parameters": full["spec"]["parameters"], "changes": ["rewritten"]}
+            return Reply(json.dumps(reply), 100, 50)
         reply = self.replies[role]
         if callable(reply):
             reply = reply(prompt)
@@ -96,6 +103,9 @@ def hypothesis(inputs, a, b):
             {"name": "changed", "description": "d", "role": "counterfactual", "settings": a},
             {"name": "actual", "description": "d", "role": "comparison", "settings": b},
         ],
+        "timeline": {"start": 2018, "end": 2024, "step": 1},
+        "tracks": [{"name": "level", "description": "d", "unit": "u"}],
+        "events": [{"name": "crossing", "description": "d"}],
         "variables": [{"name": "driver", "description": "d", "kind": "uncertain"}],
         "personal_inputs": inputs,
         "interpretation_choices": [],
