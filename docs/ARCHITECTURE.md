@@ -37,8 +37,9 @@ The framing step chooses, for each question, up to four *tracks* (sides of a lif
 simulated life. `runner.py` rejects missing or malformed paths and computes the quantiles, the share of lives with each
 event by each date, and a 90% range for each event.
 
-Life number *i* has the same traits in every scenario but its own luck. `lives.html` shows both side by side. That is an
-illustration: nothing can be learned about how luck on one path relates to luck on the other.
+Life number *i* has the same traits and the same stream of random draws in every scenario. `lives.html` shows both side by
+side. Which luck the paths share is the model's assumption, not something data can show. The model prompt asks for luck
+that would find the person anywhere to be shared, and for the rest to have draws of its own.
 
 The timeline may run past today. Then the later part is a projection, marked "now" in the plots.
 
@@ -78,12 +79,17 @@ The SDK is used for research only. Framing, modelling and critique need one stru
 | History is observed, not simulated | Datasets reach the model as `data`. Rows dated after the as-of date are rejected. |
 | Explicit dependencies | Dependency edges must form a DAG over declared names. Parameter correlations use a Gaussian copula. Structural dependence lives in the code. |
 | Data stays out of the LLM context | Documents and CSVs live on disk. The LLM sees previews, grep hits and summary statistics. |
+| Tested against a real life | Facts about the path really lived never reach a model prompt and are compared with the simulation. |
 | It can decline | See below. |
 
 ## Two kinds of uncertainty
 
 Each parameter is tagged `aleatory` (luck) or `epistemic` (we do not know). A nested simulation draws the epistemic
 parameters in an outer loop, which gives a distribution over the *probability itself*. The verdict rules use its 90% width:
+
+The outer loop draws 2,000 people with 100 lives each, and the spread that is only simulation noise is removed. For the
+same work, many people with few lives place the ends of a range better than the reverse, but below about 100 lives each
+the ends get distorted. If few lives meet the condition, each person gets more lives and there are fewer people.
 
 - Not knowing the world: too wide with personal inputs held at their medians → `insufficient_evidence`, no headline number.
 - Not knowing the person: unknown personal inputs move the answer a lot → `conditional_estimate`, shown by input value.
@@ -95,6 +101,31 @@ answers add up to the overall figure. In a terminal the engine asks, cuts the ra
 again. No LLM turns an answer into a number. Limits on misuse: only assumptions qualify, at most four, every answer must
 cover at least 3% of the range, and the critic checks that the question really is about the person. Where one answer ends
 and the next begins remains the model's assumption.
+
+## Checking against the real life
+
+If the person lived one of the paths, what they say about it becomes `facts`: values of tracks and events in that scenario.
+
+1. Facts are kept out of the planning, modelling and review prompts, so the model cannot be fitted to them. They are used
+   only on the final model.
+2. The runner shows where each fact falls among lives simulated without it.
+3. It weights simulated lives by how closely their real path matches (Gaussian closeness: typically within 10% of the
+   simulated 5-95% spread, or 2% of the stated number; half a year for dates), then redraws people by weight. Traits and
+   shared luck implied by the facts carry over to the other paths.
+4. The 90% range is computed again: for each matching person, the chance over new luck that also agrees with the facts.
+   People who match rarely get more lives, because leaving them out would make the range too narrow, and the part of the
+   spread that is only simulation noise is removed.
+
+Fewer than 400 effective matches among up to 1.2 million lives gives `insufficient_evidence`. Matching narrows only what
+the facts bear on; it does not show that the model's causes are right. If this step fails or takes too long, the run keeps
+its uncalibrated result and says so.
+
+## Close calls
+
+If the width that decides between an estimate and none is within 5 points of the limit, and nothing else blocks the
+estimate, the report, `lives.html` and the terminal say so. The status itself does not change.
+
+## When it declines
 
 Too many critical research questions left unanswered, or an unresolved fatal criticism, also gives `insufficient_evidence`.
 

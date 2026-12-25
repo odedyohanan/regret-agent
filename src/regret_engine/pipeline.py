@@ -14,10 +14,32 @@ from . import prompts
 from .config import Budget
 from .llm import LLM, BudgetExceeded, LLMError, Provider
 from .log import Log
-from .modeling import Attempt, ModelFailed, execute, load_attempts, narrow, open_questions, propose, review
+from .modeling import (
+    Attempt,
+    ModelFailed,
+    compare_with,
+    execute,
+    load_attempts,
+    narrow,
+    open_questions,
+    propose,
+    renew,
+    review,
+)
 from .report import write_report
 from .research import ResearchAgent, run_research
-from .schemas import EvidenceRegistry, FramedHypothesis, Hypothesis, InterviewTurn, Parameter, ResearchPlan, Verdict
+from .sandbox import SandboxError
+from .schemas import (
+    EvidenceRegistry,
+    Fact,
+    FramedHypothesis,
+    Hypothesis,
+    InterviewTurn,
+    Parameter,
+    ResearchPlan,
+    SimulationResult,
+    Verdict,
+)
 from .web import DocumentStore
 
 
@@ -72,22 +94,61 @@ def frame(question: str, context: str, inputs: dict[str, float], as_of: date, ll
             item.value, item.stated_as = inputs[item.name], "supplied as a named input"
         elif item.value is not None and not _said(item.stated_as, f"{question} {context}"):
             item.value = item.stated_as = None  # the model may not invent personal facts
+    now = hypothesis.as_of_year
+    hypothesis.facts = [
+        f for f in hypothesis.facts
+        if _said(f.stated_as, f"{question} {context}") and (f.time is None or f.time <= now)
+    ]  # fmt: skip
     return hypothesis
 
 
+def state(hypothesis: Hypothesis, facts: list[Fact]) -> Hypothesis:
+    """Add facts, each replacing an earlier one about the same thing. Raises ValueError if one does not fit."""
+    if hypothesis.lived is None:
+        raise ValueError("it is not clear which scenario really happened, so facts cannot be compared with one")
+    events = {e.name for e in hypothesis.events}
+
+    def about(f):
+        return f.name, None if f.name in events else f.time
+
+    merged = {about(f): f for f in [*hypothesis.facts, *facts]}
+    now = hypothesis.as_of_year
+    if late := [f.name for f in facts if f.time is not None and now is not None and f.time > now + 1e-6]:
+        raise ValueError(f"these have not happened yet at the as-of date: {', '.join(late)}")
+    return type(hypothesis).model_validate(hypothesis.model_dump() | {"facts": [f.model_dump() for f in merged.values()]})
+
+
 def make_plan(hypothesis: Hypothesis, llm: LLM, limit: int) -> ResearchPlan:
-    public = hypothesis.model_dump(exclude={"personal_inputs": {"__all__": {"value", "stated_as"}}})
+    public = hypothesis.model_dump(exclude={"facts": True, "personal_inputs": {"__all__": {"value", "stated_as"}}})
     prompt = f"Hypothesis:\n{json.dumps(public)}\n\nWrite at most {limit} research tasks, most important first."
     plan = llm.complete("plan", prompts.PLAN, prompt, ResearchPlan)
     plan.tasks = plan.tasks[:limit]
     return plan
 
 
+def with_close_call(verdict: Verdict, result: SimulationResult, budget: Budget) -> Verdict:
+    """Say so if the verdict hangs on a range that is only just narrow enough, or only just too wide."""
+    width, limit = result.shown.probability_interval_world.width, budget.max_world_width
+    passed = verdict.status != "insufficient_evidence"
+    # If something else blocks the estimate too, a slightly narrower range would not have changed the verdict.
+    if abs(width - limit) > budget.close_call or not (passed or (width > limit and len(verdict.reasons) == 1)):
+        return verdict
+    other = "there would be no estimate" if passed else "there would be an estimate"
+    text = (
+        f"The verdict depends on how wide the 90% range is for one fixed person: {100 * width:.1f} points, where the limit "
+        f"is {100 * limit:.0f}. That is so close that another random seed or a slightly different assumption could tip it, "
+        f"and then {other}. Do not read this verdict as a firm one."
+    )
+    return verdict.model_copy(update={"close_call": text})
+
+
 def judge(hypothesis: Hypothesis, registry: EvidenceRegistry, final: Attempt | None, budget: Budget) -> Verdict:
     """Decide whether the result deserves a headline number. Fixed rules, no LLM."""
     if final is None:
         return Verdict(status="insufficient_evidence", reasons=["No model could be built that passed validation."])
-    result, blocking = final.result, []
+    result, blocking = final.result.shown, []
+    if final.result.calibration and final.result.calibration.problem:
+        blocking.append(f"The simulation does not fit the real life. {final.result.calibration.problem}")
     critical = [o for o in registry.outcomes if o.task.priority == "critical"]
     failed = [o.task.id for o in critical if o.status == "failed"]
     if critical and len(failed) > len(critical) / 2:
@@ -105,11 +166,11 @@ def judge(hypothesis: Hypothesis, registry: EvidenceRegistry, final: Attempt | N
         blocking.append(
             f"Even for one fixed person the probability could be anywhere from {world.low:.0%} to {world.high:.0%}."
         )
-    drift = abs(result.second_seed_probability - result.scenarios[result.primary].probability)
+    drift = abs(final.result.second_seed_probability - final.result.scenarios[result.primary].probability)
     if drift > 0.02:
         blocking.append(f"The result has not converged: another random seed moves it by {drift:.1%}.")
     if blocking:
-        return Verdict(status="insufficient_evidence", reasons=blocking)
+        return with_close_call(Verdict(status="insufficient_evidence", reasons=blocking), final.result, budget)
     reasons = []
     for curve in result.personal_curves:
         low, high = min(curve.probabilities), max(curve.probabilities)
@@ -119,14 +180,17 @@ def judge(hypothesis: Hypothesis, registry: EvidenceRegistry, final: Attempt | N
             )
     questions = {p.name: p.ask.question for p in final.proposal.spec.parameters if p.ask}
     for a in result.answers:
-        low, high = (f(c.probability for c in a.choices) for f in (min, max))
+        known = [c.probability for c in a.choices if c.probability is not None]
+        low, high = min(known, default=0), max(known, default=0)
         if high - low >= budget.personal_effect:
             reasons.append(f"Depends on your answer to “{questions[a.parameter]}”: {low:.0%} to {high:.0%}.")
     if result.probability_interval_all.width - world.width >= budget.personal_effect:
         reasons.append("The personal inputs that were not given jointly widen the range considerably.")
     if reasons:
-        return Verdict(status="conditional_estimate", reasons=reasons)
-    return Verdict(status="estimate", reasons=["All reliability rules passed."])
+        verdict = Verdict(status="conditional_estimate", reasons=reasons)
+    else:
+        verdict = Verdict(status="estimate", reasons=["All reliability rules passed."])
+    return with_close_call(verdict, final.result, budget)
 
 
 def reopen(source: Path, root: Path) -> None:
@@ -138,19 +202,32 @@ def reopen(source: Path, root: Path) -> None:
             shutil.copytree(source / name, root / name)
 
 
-def ask_about_the_person(final: Attempt, root: Path, budget: Budget, choose, log: Log) -> None:
-    """Put the questions that decide the result to the person, and simulate again with what they say."""
-    questions = open_questions(final, budget.ask_effect)
+def make_personal(final: Attempt, hypothesis: Hypothesis, root: Path, budget: Budget, choose, log: Log) -> str | None:
+    """Simulate again with what only the person knows: answers to the deciding questions, and how their life really went.
+
+    Returns the reason if that was not possible; the result then stays as it was."""
+    questions = open_questions(final, budget.ask_effect) if choose else []
     final.answers = {k: v for k, v in choose(questions).items() if v is not None} if questions else {}
-    if not final.answers:
+    if not final.answers and not hypothesis.facts:
         return
     folder = root / "simulation"
     job = json.loads((folder / "job.json").read_text())
     narrow(job, final.answers)
+    compare_with(job, hypothesis)
+    renew(job, folder, budget)
     save(folder / "job.json", job)
-    final.result = execute(folder, budget)
-    save(root / "answers.json", final.answers)
-    log.event("answered", questions=", ".join(final.answers))
+    try:
+        final.result = execute(folder, budget)
+    except SandboxError as exc:  # never lose a finished run over this last step
+        final.answers = {}
+        shutil.copytree(final.folder, folder, dirs_exist_ok=True)
+        log.event("personal_facts_not_used", reason=str(exc)[:500])
+        return f"Your facts and answers could not be used: {str(exc)[:200]}"
+    if final.answers:
+        save(root / "answers.json", final.answers)
+        log.event("answered", questions=", ".join(final.answers))
+    if c := final.result.calibration:
+        log.event("compared_with_real_life", facts=len(c.facts), alike=round(c.effective), tried=c.tried)
 
 
 def run_experiment(
@@ -164,6 +241,7 @@ def run_experiment(
     ask: Callable[[Hypothesis], None] | None = None,
     answer: Callable[[InterviewTurn], list[str]] | None = None,
     choose: Callable[[list[Parameter]], dict[str, int | None]] | None = None,
+    facts: list[Fact] | None = None,
     reuse: Path | None = None,
     store: DocumentStore | None = None,
     quiet: bool = False,
@@ -191,6 +269,8 @@ def run_experiment(
         hypothesis = frame(question, context, inputs, as_of, llm)
     if ask:
         ask(hypothesis)
+    if facts:
+        hypothesis = state(hypothesis, facts)
     save(root / "hypothesis.json", hypothesis)
     missing = [i.name for i in hypothesis.personal_inputs if i.value is None]
     log.event("framed", scenarios=len(hypothesis.scenarios), missing_inputs=", ".join(missing) or "none")
@@ -253,8 +333,8 @@ def run_experiment(
     final = attempts[-1] if attempts else None
     if final:
         shutil.copytree(final.folder, root / "simulation", dirs_exist_ok=True)
-        if choose:
-            ask_about_the_person(final, root, budget, choose, log)
+        if trouble := make_personal(final, hypothesis, root, budget, choose, log):
+            notes.append(trouble)
         save(root / "sensitivity.json", {
             "sensitivity": [s.model_dump() | {"swing": s.swing} for s in final.result.sensitivity],
             "personal_curves": [c.model_dump() for c in final.result.personal_curves],

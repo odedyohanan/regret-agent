@@ -118,3 +118,50 @@ early closures.
   is 60.
 - The questions are sensible proxies, but the link from an answer to a range of the parameter is assumed.
 - "Better" counts any difference. In about a third of lives the two paths differ by less than a quarter of a point.
+
+### Checked against a real life: `cafe-or-job-real-life`
+
+The model of `cafe-or-job-3`, with five **invented** facts for the invented person: 250,000 PLN saved today, freedom 5
+today, day enjoyment 4 in 2022, no burnout, a new office job in 2021. No model calls, 1 minute 40 seconds.
+
+- The model can produce this life: about 2,572 effective matches among 1.2 million. The enjoyment figure is the unusual
+  one; 6% of simulated lives lie below it.
+- People like this: 60% (7% to 99%), against 54% (6% to 96%) for everyone. **The facts hardly narrow the range**, because an
+  office life says little about how cafe life would suit someone. The questions about the person matter far more: 20% to
+  94% by the answer about serving people.
+- With personal unknowns held, the range is 36% to 96%, just inside the 60-point limit. Its ends carry sampling error of
+  up to about 5 points, so this verdict could go either way with another seed.
+- Savings of 900,000 PLN, far outside the simulated 202,000 to 352,000, are refused as a life the model does not produce.
+
+Other seeds give 60% and 61%, but widths of 63 and 58 points with personal unknowns held, so the verdict really is a toss-up.
+
+The method itself was checked on small models with a known exact answer. Average probabilities agree within 1 point and
+the ends of the ranges within 5. That check exposed an error in the first version: it dropped people who rarely match, so
+the low end came out as 60% instead of 46%.
+
+## How steady the ranges are
+
+The saved experiments drew each 90% range from 200 people. New runs use 2,000 and remove simulation noise. Typical error
+of the ends of a range over 8 to 12 seeds, in points, against a reference of 12,000 people:
+
+| Model | Personal unknowns | Before (low, high) | Now (low, high) |
+|---|---|---|---|
+| `cafe-or-job-3` | drawn | 2.1, 0.7 | 0.9, 0.3 |
+| `cafe-or-job-3` | held | 2.3, 1.2 | 0.6, 0.3 |
+| `moscow-mortgage` | drawn | 1.8, 0.1 | 0.5, 0.0 |
+| `moscow-mortgage` | held | 2.7, 2.9 | 0.8, 0.8 |
+| `japanese-n2-agent-sdk` | drawn | 0.1, 4.8 | 0.0, 2.1 |
+| `japanese-n2-agent-sdk` | held | 0.1, 4.8 | 0.0, 1.8 |
+
+What this changes for the saved results, which are kept as they ran (width with personal unknowns held; the limit is 60):
+
+- `moscow-mortgage`: 57 points as saved, 59 to 61 now. **It sits on the limit**, so its conditional estimate could as well
+  have been "insufficient evidence".
+- `japanese-n2-agent-sdk`: 51 as saved, 57 to 61 now. The same holds.
+- `cafe-or-job-3`: 59 as saved, 57 to 59 now. It passes, still narrowly.
+- `cafe-or-job-2` and `japanese-n2`: same side of the limit as before.
+
+The reports of `moscow-mortgage`, `cafe-or-job-3` and `cafe-or-job-real-life` now carry a "Close call" warning. The report
+of `japanese-n2-agent-sdk` does not, because its saved width of 51 is not near the limit; a new run would be flagged.
+
+Ranges for people who went like a real life still use as few as 200 people when such lives are rare, and stay rougher.

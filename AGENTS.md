@@ -23,7 +23,7 @@ uv run --no-sync pytest -n 6 -q
 uv run --no-sync ruff check .
 ```
 
-Tests take about 10 seconds and make no model calls. Live runs take many minutes and use the user's Claude plan.
+Tests take about 25 seconds and make no model calls. Live runs take many minutes and use the user's Claude plan.
 
 ## Where things are
 

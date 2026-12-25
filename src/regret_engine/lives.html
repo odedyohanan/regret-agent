@@ -32,7 +32,7 @@ th,td{text-align:left;padding:6px 18px 6px 0;border-bottom:1px solid var(--grid)
 <h1 id="q"></h1>
 <p id="headline"></p>
 <p class="muted">Each thin line is one simulated life. The thick line is the median, and the dashed lines hold 90% of all
-lives. Move over the lines and click one: the same person is then shown on every path, with different luck.</p>
+lives. Move over the lines and click one: the same person is then shown on every path, with different luck.<span id="real"></span></p>
 <div id="ask"></div>
 <div class="bar" id="tracks"></div>
 <div class="bar"><button id="random">Pick a random life</button><button id="clear">Show all</button>
@@ -51,13 +51,14 @@ const fitting = () => D.scenarios[0].hit.map((_, i) => i).filter(fits);
 const $ = id => document.getElementById(id);
 const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
 const svg = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
-const nice = v => Math.abs(v) >= 1e5 ? v.toLocaleString("en", {notation: "compact", maximumFractionDigits: 1}) : v.toLocaleString("en", {maximumFractionDigits: Math.abs(v) < 10 ? 2 : 0});
+const nice = v => (v = v || 0, Math.abs(v) >= 1e5 ? v.toLocaleString("en", {notation: "compact", maximumFractionDigits: 1}) : v.toLocaleString("en", {maximumFractionDigits: Math.abs(v) < 10 ? 2 : 0}));
 const label = s => s.replaceAll("_", " ");
 const pct = v => v > 0 && v < .01 ? "<1%" : Math.round(100 * v) + "%";
 $("q").textContent = D.question; $("headline").textContent = D.headline;
+if (D.scenarios.some(s => s.real.length)) $("real").textContent = " Rings mark what really happened to you; only people whose simulated life went like that are shown.";
 
 function range() {
-  const all = D.scenarios.flatMap(s => s.paths[track].flat()).sort((a, b) => a - b);
+  const all = D.scenarios.flatMap(s => [...s.paths[track].flat(), ...s.real.filter(r => r[0] === track).map(r => r[2])]).sort((a, b) => a - b);
   let lo = all[Math.floor(.005 * (all.length - 1))], hi = all[Math.ceil(.995 * (all.length - 1))];
   const pad = .05 * ((hi - lo) || 1); return [lo - pad, hi + pad];
 }
@@ -82,6 +83,7 @@ function draw() {
     for (const e of ["q05", "q95"]) paths.append(svg("path", {d: line(q[e]), stroke: "var(--ink)", "stroke-dasharray": "5 4"}));
     paths.append(svg("path", {d: line(q.q50), stroke: "var(--ink)", "stroke-width": 2.2})); }
     paths.append(svg("g", {id: "top" + k}));
+    s.real.filter(r => r[0] === track).forEach(r => g.append(svg("circle", {cx: X(r[1]), cy: Y(r[2]), r: 6, fill: "var(--bg)", stroke: "var(--ink)", "stroke-width": 2.5})));
   });
   show();
 }
@@ -136,7 +138,8 @@ D.questions.forEach((q, k) => {
   pick.onchange = () => {
     said[k] = pick.value === "" ? null : +pick.value; picked = hover = null;
     const c = q.chance[said[k]];
-    note.textContent = c ? `With this answer alone, in "${D.primary}": ${pct(c[0])} (${pct(c[1])} to ${pct(c[2])}). Only lives that fit your answers are drawn: ${fitting().length} of ${q.of.length}. The table below still covers all lives.` : "";
+    if (said[k] !== null && !c) note.textContent = "Too few of the lives like yours gave this answer to say.";
+    else note.textContent = c ? `With this answer alone, in "${D.primary}": ${pct(c[0])} (${pct(c[1])} to ${pct(c[2])}). Only lives that fit your answers are drawn: ${fitting().length} of ${q.of.length}. The table below still covers all lives.` : "";
     draw();
   };
   box.append(name, pick, note); $("ask").append(box);

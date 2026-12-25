@@ -24,12 +24,13 @@ class Budget(BaseModel):
     # execution
     simulations: int = 20_000
     sweep: int = 4_000  # lives per point when one parameter is moved at a time
-    outer: int = 200
-    inner: int = 500
+    outer: int = 2_000  # people behind each 90% range
+    inner: int = 100  # lives of each; fewer would distort the range
     simulation_seconds: int = 300
     seed: int = 20240501
     unsafe: bool = False
     # verdict thresholds, on the width of the 90% range of the probability
     max_world_width: float = 0.6
+    close_call: float = 0.05  # this near to max_world_width, either side, the report calls the verdict a toss-up
     personal_effect: float = 0.2
     ask_effect: float = 0.1  # ask the person only what moves the probability by at least this much

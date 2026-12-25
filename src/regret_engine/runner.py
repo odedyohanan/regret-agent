@@ -21,6 +21,11 @@ import numpy as np
 from scipy import stats
 
 CHUNK = 20_000
+# Real-life facts: how alike a simulated life must be, and how hard to look for such lives.
+ALIKE = 0.1  # typical gap allowed, as a share of the simulated 5-95% spread
+ROUNDED = 0.02  # people state their own numbers to about this precision
+DATED = 0.5  # typical gap in years allowed for a dated event
+FEWEST, ENOUGH, MOST = 400, 4000, 60  # effective matches needed, matches wanted, batches of CHUNK lives tried at most
 QUANTILES = {"q05": 0.05, "q25": 0.25, "q50": 0.5, "q75": 0.75, "q95": 0.95}
 
 
@@ -263,31 +268,55 @@ def spread(tasks, workers):
 
 
 def nested(engine, seed, outer, inner, hold=(), within=None, scenarios=None):
-    """One task per scenario: P(outcome) and P(each event) for each of `outer` draws of the epistemic parameters."""
+    """Tasks that together estimate P(outcome) and P(each event) for each of `outer` draws of the epistemic parameters.
+
+    Pass their results to gather(). Many people with few lives each place the ends of a range better than the reverse;
+    steady() then removes the noise of having few.
+    """
     top = engine.parameters([*seed, 10], outer, within)
-    low = engine.parameters([*seed, 11], outer * inner, within)
-    p = {}
-    for spec in engine.params:
-        name = spec["name"]
-        if name in hold:
-            p[name] = np.full(outer * inner, hold[name])
-        elif spec["uncertainty"] == "epistemic":
-            p[name] = np.repeat(top[name], inner)
-        else:
-            p[name] = low[name]
+    scenarios = list(scenarios or engine.job["scenarios"])
+    size = max(1, CHUNK // inner)
 
-    def one(scenario):
-        out = engine.simulate([*seed, 12], p, scenario)
-        base = out["condition"].reshape(outer, inner).sum(1)
-        happened = {"outcome": out["outcome"]}
-        happened.update({k: np.isfinite(v) for k, v in out.items() if k.startswith("event:")})
-        result = {}
-        for key, value in happened.items():
-            hit = (value & out["condition"]).reshape(outer, inner).sum(1)
-            result[key] = np.where(base >= 20, hit / np.maximum(base, 1), np.nan)
-        return result
+    def block(k, rows):
+        p = engine.parameters([*seed, 11, k], len(rows) * inner, within)
+        for spec in engine.params:
+            name = spec["name"]
+            if name in hold:
+                p[name] = np.full(len(rows) * inner, hold[name])
+            elif spec["uncertainty"] == "epistemic":
+                p[name] = np.repeat(top[name][rows], inner)
+        got, off = {}, {}
+        for s in scenarios:
+            out = engine.simulate([*seed, 12, k], p, s)
+            kept = out["condition"].reshape(len(rows), inner)
+            count = kept.sum(1)
+            happened = {"outcome": out["outcome"]}
+            happened.update({key: np.isfinite(v) for key, v in out.items() if key.startswith("event:")})
+            for key, value in happened.items():
+                value = value.reshape(len(rows), inner)
+                mean = np.where(count >= 20, (value & kept).sum(1) / np.maximum(count, 1), np.nan)
+                gap = kept * (value - mean[:, None]) / np.sqrt(np.maximum(count * (count - 1), 1))[:, None]  # each life's share of the error
+                got[s, key] = np.array([mean, (gap**2).sum(1)])
+                if key == "outcome":
+                    off[s] = gap
+        first = scenarios[0] if engine.job["primary"] not in scenarios else engine.job["primary"]
+        for s in scenarios:  # the same luck in both paths, so much of the noise cancels
+            got[s, "gap"] = np.array(
+                [got[first, "outcome"][0] - got[s, "outcome"][0], ((off[first] - off[s]) ** 2).sum(1)]
+            )
+        return got
 
-    return [lambda s=s: one(s) for s in scenarios or engine.job["scenarios"]]
+    parts = [np.arange(k, min(k + size, outer)) for k in range(0, outer, size)]
+    return [lambda k=k, rows=rows: block(k, rows) for k, rows in enumerate(parts)]
+
+
+def gather(blocks):
+    """{scenario: {"outcome", "gap" (primary minus this one) or an event: its probability for every person}}."""
+    result = {}
+    for s, key in blocks[0]:
+        mean, noise = np.concatenate([b[s, key] for b in blocks], axis=1)
+        result.setdefault(s, {})[key] = steady(mean, noise)
+    return result
 
 
 def interval(values):
@@ -317,6 +346,221 @@ def life_summary(engine, out, uncertain):
     return tracks, events
 
 
+def value_at(paths, times, moment):
+    """Every path's value at a moment, by linear interpolation."""
+    k = int(np.clip(np.searchsorted(times, moment, side="right") - 1, 0, len(times) - 2))
+    part = (moment - times[k]) / (times[k + 1] - times[k])
+    return paths[:, k] * (1 - part) + paths[:, k + 1] * part
+
+
+def alike(engine, facts, now, out):
+    """Weight of every life: 1 if it matches all the facts, falling towards 0 as it differs."""
+    weight = out["condition"].astype(float)
+    for f in facts:
+        if f["happened"] is None:
+            gap = (value_at(out[f"track:{f['name']}"], engine.times, f["time"]) - f["value"]) / f["tolerance"]
+            weight *= np.exp(-0.5 * gap**2)
+            continue
+        when = out[f"event:{f['name']}"]
+        weight *= (when <= now) == f["happened"]
+        if f["time"] is not None:
+            weight *= np.exp(-0.5 * (np.minimum(np.abs(when - f["time"]), 1e6) / DATED) ** 2)
+    return weight
+
+
+def fact_checks(engine, facts, now, out):
+    """Where each fact falls among lives simulated without it. Also settles how close is close enough."""
+    kept, checked = out["condition"], []
+    if kept.sum() < 200:
+        raise ValueError("too few simulated lives meet the condition to compare them with real life")
+    for f in facts:
+        f = {**f, "low": None, "high": None, "tolerance": None}
+        if f["happened"] is None:
+            values = value_at(out[f"track:{f['name']}"], engine.times, f["time"])[kept]
+            low, high = (float(v) for v in np.quantile(values, [0.05, 0.95]))
+            f.update(low=low, high=high, share=float((values < f["value"]).mean()))
+            f["tolerance"] = max(ALIKE * (high - low), ROUNDED * abs(f["value"]), 1e-9)
+        else:
+            f["share"] = float(((out[f"event:{f['name']}"][kept] <= now) == f["happened"]).mean())
+        checked.append(f)
+    return checked
+
+
+def steady(estimates, noise):
+    """Pull estimates together by the part of their spread that is only simulation noise."""
+    known = np.isfinite(estimates)
+    total = estimates[known].var() if known.any() else 0
+    if total == 0:
+        return estimates
+    centre = estimates[known].mean()
+    return centre + (estimates - centre) * np.sqrt(max(0, 1 - noise[known].mean() / total))
+
+
+def calibrate(engine, seed, hold, asked):
+    """Results over simulated people whose life in the real scenario went like the facts say (importance weighting).
+
+    A person keeps their traits and their stream of luck in every scenario, so what the facts reveal about both carries over.
+    """
+    job, workers = engine.job, min(4, os.cpu_count() or 1)
+    real, now, primary, scenarios = job["facts"]["scenario"], job["facts"]["now"], job["primary"], list(job["scenarios"])
+    first = engine.simulate([*seed, 20], engine.parameters([*seed, 20], CHUNK), real, paths=True)
+    facts = fact_checks(engine, job["facts"]["facts"], now, first)
+
+    def batch(k, held, others):
+        p = {**engine.parameters([*seed, 21, k], CHUNK), **{name: np.full(CHUNK, v) for name, v in held.items()}}
+        out = engine.simulate([*seed, 21, k], p, real, paths=True)
+        weight = alike(engine, facts, now, out)
+        close = np.flatnonzero(weight > 1e-4)
+        if not len(close):
+            return None
+        outs = {s: engine.simulate([*seed, 21, k], p, s, paths=True) for s in others if s != real}
+        if real in others:
+            outs[real] = out
+        return (
+            weight[close],
+            {name: v[close] for name, v in p.items()},
+            {s: {key: v[close] for key, v in o.items()} for s, o in outs.items()},
+        )
+
+    def search(held, others, enough):
+        """Try lives until enough match, then draw CHUNK of them in proportion to how well they do."""
+        found, tried, effective = [], 0, 0.0
+        while tried < MOST and effective < enough:
+            tasks = [lambda k=k: batch(k, held, others) for k in range(tried, tried + 4)]
+            found += [b for b in spread(tasks, workers) if b]
+            tried += 4
+            if found:
+                weight = np.concatenate([b[0] for b in found])
+                effective = float(weight.sum() ** 2 / (weight**2).sum())
+            if tried >= 12 and effective * MOST / tried < FEWEST / 2:
+                break  # at this rate there will never be enough
+        if effective < FEWEST:
+            return tried * CHUNK, effective, None, None
+        rng = stream(seed, 22)
+        places = np.searchsorted(np.cumsum(weight) / weight.sum(), (np.arange(CHUNK) + rng.random()) / CHUNK)
+        picks = rng.permutation(places.clip(max=len(weight) - 1))
+        p = {name: np.concatenate([b[1][name] for b in found])[picks] for name in found[0][1]}
+        outs = {s: {k: np.concatenate([b[2][s][k] for b in found])[picks] for k in found[0][2][s]} for s in others}
+        return tried * CHUNK, effective, p, outs
+
+    tried, effective, p, outs = search({}, scenarios, ENOUGH)
+    result = {"scenario": real, "tried": tried, "effective": effective, "facts": facts, "problem": None}
+    if p is None:
+        result["problem"] = (
+            f"Of {tried:,} simulated lives, only about {effective:.0f} went like the real one; {FEWEST} are needed. "
+            "Either the model does not describe this person well, or their life was a rare one."
+        )
+        return result, {}
+
+    # The range: for each of `outer` such people, the chance over new luck that also agrees with the facts.
+    epistemic = [s["name"] for s in engine.params if s["uncertainty"] == "epistemic"]
+
+    def block(people, rows, inner, part):
+        here = engine.parameters([*seed, 23, *part], len(rows) * inner)
+        here.update({name: np.repeat(people[name][rows], inner) for name in epistemic})
+        lives = {s: engine.simulate([*seed, 24, *part], here, s, paths=s == real) for s in scenarios}
+        weight = alike(engine, facts, now, lives[real])
+
+        def chance(happened, allowed):
+            w, x = (weight * allowed).reshape(len(rows), inner), happened.astype(float).reshape(len(rows), inner)
+            total, squares = w.sum(1), (w**2).sum(1)
+            worth = total**2 / np.maximum(squares, 1e-300)
+            total = np.where(worth >= 5, total, np.nan)
+            mean = (w * x).sum(1) / total
+            return np.array([mean, (w**2 * (x - mean[:, None]) ** 2).sum(1) / total**2, worth])
+
+        got = {}
+        for s, out in lives.items():
+            got[s, "outcome"] = chance(out["outcome"], out["condition"])
+            for key in out:
+                if key.startswith("event:"):
+                    got[s, key] = chance(np.isfinite(out[key]), out["condition"])
+            gap = lives[primary]["outcome"].astype(float) - out["outcome"]
+            got[s, "gap"] = chance(gap, out["condition"] & lives[primary]["condition"])
+        return got
+
+    def spreads(people, rate):
+        """Per person estimates, given the share of lives that match.
+
+        Many people with few lives each place the ends of the range better than the reverse; steady() removes the noise.
+        Whoever matches rarely gets more lives, because leaving them out would narrow the range.
+        """
+        budget, least = 2 * MOST * CHUNK, min(200, job["outer"])
+        outer = int(np.clip(budget * rate / 40, least, 4 * least))
+        todo, inner, estimates = np.arange(outer), int(np.clip(10 / rate, 50, CHUNK)), {}
+        while len(todo) and len(todo) * inner <= budget:
+            budget -= len(todo) * inner
+            size = max(1, CHUNK // inner)
+            parts = [todo[k : k + size] for k in range(0, len(todo), size)]
+            tasks = [lambda rows=r, k=k: block(people, rows, inner, (inner, k)) for k, r in enumerate(parts)]  # noqa: B023
+            for rows, got in zip(parts, spread(tasks, workers), strict=True):
+                for key, value in got.items():
+                    estimates.setdefault(key, np.full((3, outer), np.nan))[:, rows] = value
+            todo = np.flatnonzero(estimates[primary, "outcome"][2] < 20)
+            inner *= 3
+        if not estimates or np.isnan(estimates[primary, "outcome"][0]).mean() > 0.02:
+            return None
+        return {key: steady(mean, noise) for key, (mean, noise, _) in estimates.items()}
+
+    everything = world = spreads(p, effective / tried)
+    if hold and everything:
+        medians = {name: float(np.quantile(p[name], 0.5, method="nearest")) for name in hold}
+        tries, alikes, others_known, _ = search(medians, [real], FEWEST)
+        world = spreads(others_known, alikes / tries) if others_known else None
+    if everything is None or world is None:
+        result["problem"] = "Too few simulated lives go like the real one to measure how uncertain the probability is."
+        return result, {}
+
+    result["scenarios"] = {
+        s: summary(engine, out, {k: v for (name, k), v in everything.items() if name == s}, effective / CHUNK)
+        for s, out in outs.items()
+    }
+    result["probability_interval_all"] = interval(everything[primary, "outcome"])
+    result["probability_interval_world"] = interval(world[primary, "outcome"])
+    result["difference_intervals"] = {s: interval(everything[s, "gap"]) for s in scenarios if s != primary}
+    result["answers"], samples = [], {}
+    for name, cuts in asked.items():
+        chosen, choices = np.searchsorted(cuts, p[name], side="right"), []
+        for k in range(len(cuts) + 1):
+            mine = outs[primary]["condition"] & (chosen == k)
+            values = everything[primary, "outcome"]
+            values = values[chosen[: len(values)] == k]
+            choices.append(
+                {
+                    "share": float((chosen == k).mean()),
+                    "probability": float(outs[primary]["outcome"][mine].mean())
+                    if mine.mean() * effective >= 100
+                    else None,
+                    "interval": interval(values) if np.isfinite(values).sum() >= 20 else None,
+                }
+            )
+        result["answers"].append({"parameter": name, "choices": choices})
+        samples[f"like__answer__{name}"] = chosen[: job["keep"]]
+    for s, out in outs.items():
+        for k, v in out.items():
+            samples[f"like__{s}__{k}"] = v[: job["keep_lives"] if k.startswith("track:") else job["keep"]]
+        samples[f"like__nested__{s}"] = everything[s, "outcome"]
+    return result, samples
+
+
+def summary(engine, out, uncertain, worth=1.0):
+    """Everything reported about one scenario. `worth` is the number of independent lives each life stands for."""
+    prob, kept = probability(out), out["condition"]
+    metrics = {}
+    for m in engine.job["metrics"]:
+        q = np.quantile(out[m][kept], list(QUANTILES.values()))
+        metrics[m] = dict(zip(QUANTILES, map(float, q), strict=True))
+    tracks, events = life_summary(engine, out, uncertain)
+    return {
+        "probability": prob,
+        "monte_carlo_ci": wilson(prob, int(kept.sum()) * min(1.0, worth)),
+        "condition_rate": float(kept.mean()),
+        "metrics": metrics,
+        "tracks": tracks,
+        "events": events,
+    }
+
+
 def run(job, base):
     engine = Engine(job, base)
     seed, n = [job["seed"]], job["n"]
@@ -327,12 +571,18 @@ def run(job, base):
     personal = [s["name"] for s in engine.params if s["kind"] == "personal" and np.ptp(p[s["name"]]) > 0]
     asked = {s["name"]: s["ask"] for s in engine.params if s.get("ask")}  # name -> where one answer ends and the next starts
     medians = {name: float(np.quantile(p[name], 0.5, method="nearest")) for name in [*personal, *asked]}
-    tasks = nested(engine, seed, job["outer"], job["inner"])
+    # Where few lives meet the condition, everyone needs more of them; the total stays the same.
+    rate = max(0.04, min(out["condition"].mean() for out in outs.values()))
+    inner = int(np.ceil(job["inner"] / rate))
+    outer = max(min(200, job["outer"]), job["outer"] * job["inner"] // inner)
+    half = max(min(200, outer), outer // 2)  # people per answer: these ranges do not decide the verdict
+    ranges = [nested(engine, seed, outer, inner)]
     if medians:
-        tasks += nested(engine, seed, job["outer"], job["inner"], hold=medians)
+        ranges.append(nested(engine, seed, outer, inner, hold=medians))
     for name, cuts in asked.items():
         for part in zip([None, *cuts], [*cuts, None], strict=True):
-            tasks += nested(engine, seed, job["outer"], job["inner"], within={name: part}, scenarios=[primary])
+            ranges.append(nested(engine, seed, half, inner, within={name: part}, scenarios=[primary]))
+    tasks = [task for blocks in ranges for task in blocks]
 
     # One at a time, 10th vs 90th percentile, with common random numbers. Fewer lives are enough for a difference.
     few = min(n, max(job.get("sweep", n), int(1000 / max(outs[primary]["condition"].mean(), 1e-6))))
@@ -355,13 +605,14 @@ def run(job, base):
     tasks += [at(name, v) for name, grid in grids.items() for v in grid]
 
     done = iter(spread(tasks, min(4, os.cpu_count() or 1)))
-    everything = {s: next(done) for s in job["scenarios"]}
-    world = {s: next(done) for s in job["scenarios"]} if medians else everything
+    ranges = iter([gather([next(done) for _ in blocks]) for blocks in ranges])
+    everything = next(ranges)
+    world = next(ranges) if medians else everything
     answers = []
     for name, cuts in asked.items():
         chosen, choices = np.searchsorted(cuts, p[name], side="right"), []
         for k in range(len(cuts) + 1):
-            by_world, mine = next(done)["outcome"], outs[primary]["condition"] & (chosen == k)
+            by_world, mine = next(ranges)[primary]["outcome"], outs[primary]["condition"] & (chosen == k)
             choices.append(
                 {
                     "share": float((chosen == k).mean()),
@@ -387,22 +638,7 @@ def run(job, base):
         for name, grid in grids.items()
     ]
 
-    scenarios = {}
-    for name, out in outs.items():
-        prob, kept = probability(out), out["condition"]
-        metrics = {}
-        for m in job["metrics"]:
-            q = np.quantile(out[m][kept], list(QUANTILES.values()))
-            metrics[m] = dict(zip(QUANTILES, map(float, q), strict=True))
-        tracks, events = life_summary(engine, out, everything[name])
-        scenarios[name] = {
-            "probability": prob,
-            "monte_carlo_ci": wilson(prob, int(kept.sum())),
-            "condition_rate": float(kept.mean()),
-            "metrics": metrics,
-            "tracks": tracks,
-            "events": events,
-        }
+    scenarios = {name: summary(engine, out, everything[name]) for name, out in outs.items()}
 
     failed = []
     for c in job["checks"]:
@@ -420,11 +656,15 @@ def run(job, base):
         samples[f"nested__{s}"] = everything[s]["outcome"]
     for name, cuts in asked.items():
         samples[f"answer__{name}"] = np.searchsorted(cuts, p[name][: job["keep"]], side="right")
+    calibration = None
+    if job.get("facts"):
+        calibration, matched = calibrate(engine, seed, medians, asked)
+        samples.update(matched)
     result = {
         "seed": job["seed"],
         "n": n,
-        "outer": job["outer"],
-        "inner": job["inner"],
+        "outer": outer,
+        "inner": inner,
         "primary": primary,
         "timeline": [float(t) for t in engine.times],
         "scenarios": scenarios,
@@ -432,13 +672,14 @@ def run(job, base):
         "probability_interval_all": interval(everything[primary]["outcome"]),
         "probability_interval_world": interval(world[primary]["outcome"]),
         "difference_intervals": {
-            s: interval(everything[primary]["outcome"] - v["outcome"]) for s, v in everything.items() if s != primary
+            s: interval(v["gap"]) for s, v in everything.items() if s != primary
         },
         "sensitivity": sensitivity,
         "personal_curves": curves,
         "answers": answers,
         "failed_checks": failed,
         "unused_parameters": sorted({s["name"] for s in engine.params} - engine.read),
+        "calibration": calibration,
     }
     return result, samples
 

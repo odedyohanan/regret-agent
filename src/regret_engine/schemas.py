@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from graphlib import CycleError, TopologicalSorter
 from typing import Annotated, Any, Literal
 
@@ -91,6 +92,18 @@ class LifeEvent(Strict):
     description: str = Field(description="Precise enough to say when it happened")
 
 
+class Fact(Strict):
+    """Something that really happened to this person. Simulated lives are compared with it; no model sees it."""
+
+    name: Identifier = Field(description="The track or event it is about")
+    time: float | None = Field(
+        None, description="Decimal year, the middle of the year if only that is known. Required for a track."
+    )
+    value: float | None = Field(None, description="For a track: its value at that time, in the track's unit")
+    happened: bool | None = Field(None, description="For an event: whether it has happened by the as-of date")
+    stated_as: str = Field(description="The user's own words that say so, copied exactly")
+
+
 class Hypothesis(Strict):
     question: str
     outcome: str = Field(description="Precise, measurable, yes/no at the as-of date")
@@ -104,6 +117,8 @@ class Hypothesis(Strict):
     timeline: Timeline | None = None
     tracks: list[Track] = Field(default_factory=list)
     events: list[LifeEvent] = Field(default_factory=list)
+    real: Identifier | None = Field(None, description="The scenario this person really lived; null if none has begun")
+    facts: list[Fact] = Field(default_factory=list, max_length=12, description="How the real path has gone so far")
     variables: list[Variable] = Field(min_length=1)
     personal_inputs: list[PersonalInput] = Field(max_length=10)
     interpretation_choices: list[str] = Field(description="Ambiguities in the question and how each was resolved")
@@ -126,11 +141,41 @@ class Hypothesis(Strict):
         lives = [x.name for x in (*self.tracks, *self.events)]
         if len(set(lives)) != len(lives) or {"outcome", "condition", "paths", "events"} & set(lives):
             raise ValueError("track and event names must be unique and not outcome, condition, paths or events")
+        if self.real and self.real not in names:
+            raise ValueError(f"real must be one of {names} or null")
+        tracks, events = {t.name for t in self.tracks}, {e.name for e in self.events}
+        for f in self.facts:
+            if f.name not in tracks | events:
+                raise ValueError(f"fact {f.name}: not a track or event; choose from {sorted(tracks | events)}")
+            if f.name in tracks and (f.value is None or f.time is None or f.happened is not None):
+                raise ValueError(f"fact {f.name}: a track needs time and value, and no 'happened'")
+            if f.name in events and (f.happened is None or f.value is not None or (f.time and not f.happened)):
+                raise ValueError(f"fact {f.name}: an event needs 'happened', a time only if it happened, and no value")
+            if f.time is not None and not self.timeline.start <= f.time <= self.timeline.end:
+                raise ValueError(f"fact {f.name}: {f.time:g} lies outside the timeline")
         return self
 
     @property
     def counterfactual(self) -> Scenario:
         return next(s for s in self.scenarios if s.role == "counterfactual")
+
+    @property
+    def lived(self) -> str | None:
+        """The scenario that facts are about: the real one, or the only one there is to compare with."""
+        others = [s.name for s in self.scenarios if s.role == "comparison"]
+        return self.real or (others[0] if len(others) == 1 else None)
+
+    @property
+    def as_of_year(self) -> float | None:
+        try:
+            day = date.fromisoformat(self.as_of)
+        except ValueError:
+            return None
+        return day.year + (day.timetuple().tm_yday - 1) / 365.25
+
+    def without_facts(self) -> dict:
+        """What models may see. A model that knew the facts could be fitted to them, and they would test nothing."""
+        return self.model_dump(mode="json", exclude={"facts"})
 
 
 class FramedHypothesis(Hypothesis):
@@ -552,13 +597,41 @@ class PersonalCurve(Strict):
 
 class AnswerEffect(Strict):
     share: float = Field(description="Weight of this answer in the assumed range")
-    probability: float
-    interval: Interval = Field(description="90% range over everything else unknown")
+    probability: float | None = Field(description="Null if too few of the lives that fit the facts gave this answer")
+    interval: Interval | None = Field(description="90% range over everything else unknown")
 
 
 class PersonalAnswers(Strict):
     parameter: str
     choices: list[AnswerEffect]
+
+
+class FactCheck(Strict):
+    """One real-life fact against what the model produced before it knew the fact."""
+
+    name: str
+    time: float | None
+    value: float | None
+    happened: bool | None
+    share: float = Field(description="Track: share of simulated lives below the real value. Event: share that agree")
+    low: float | None = Field(description="Track: 5th percentile of the simulated lives")
+    high: float | None = Field(description="Track: 95th percentile")
+    tolerance: float | None = Field(description="Track: how far off a life may typically be and still count as alike")
+
+
+class Calibration(Strict):
+    """The same results, over only those simulated people whose life on the real path went like this person's."""
+
+    scenario: str
+    tried: int
+    effective: float = Field(description="How many equally good matches the weighted lives are worth")
+    facts: list[FactCheck]
+    problem: str | None = Field(description="Why there is no calibrated result")
+    scenarios: dict[str, ScenarioResult] = Field(default_factory=dict)
+    probability_interval_all: Interval | None = None
+    probability_interval_world: Interval | None = None
+    difference_intervals: dict[str, Interval] = Field(default_factory=dict)
+    answers: list[PersonalAnswers] = Field(default_factory=list)
 
 
 class SimulationResult(Strict):
@@ -578,6 +651,19 @@ class SimulationResult(Strict):
     answers: list[PersonalAnswers] = Field(default_factory=list)
     failed_checks: list[str]
     unused_parameters: list[str]
+    calibration: Calibration | None = None
+
+    @property
+    def calibrated(self) -> bool:
+        return self.calibration is not None and self.calibration.problem is None
+
+    @property
+    def shown(self) -> SimulationResult:
+        """What to report: the calibrated figures in place of the plain ones where they exist."""
+        if not self.calibrated:
+            return self
+        fields = ("scenarios", "probability_interval_all", "probability_interval_world", "difference_intervals", "answers")
+        return self.model_copy(update={f: getattr(self.calibration, f) for f in fields} | {"personal_curves": []})
 
 
 class Issue(Strict):
@@ -603,3 +689,4 @@ class Critique(Strict):
 class Verdict(Strict):
     status: Literal["estimate", "conditional_estimate", "insufficient_evidence"]
     reasons: list[str]
+    close_call: str | None = None  # why the status could as well have been another one

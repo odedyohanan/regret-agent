@@ -55,8 +55,8 @@ def _save(fig, root: Path, name: str, alt: str) -> str:
 
 
 def figures(root: Path, hypothesis: Hypothesis, final: Attempt) -> dict[str, str]:
-    result, out = final.result, {}
-    samples = np.load(root / "simulation" / "result_samples.npz")
+    result, out = final.result.shown, {}
+    samples = lives.load_samples(root, result.calibrated)
     names = [s.name for s in hypothesis.scenarios]
 
     fig, (ax,) = _axes(height=0.9 + 0.55 * len(names))
@@ -119,7 +119,7 @@ def figures(root: Path, hypothesis: Hypothesis, final: Attempt) -> dict[str, str
         for ax in axes.flat:
             ax.spines[["top", "right", "left"]].set_visible(False)
             ax.tick_params(length=0)
-        lives.path_figure(axes, hypothesis, result, lives.load_lives(root, hypothesis), SERIES, _label)
+        lives.path_figure(axes, hypothesis, result, lives.load_lives(samples, hypothesis), SERIES, _label)
         out["lives"] = _save(fig, root, "lives", "Simulated lives over time in each scenario")
 
     curves = sorted(result.personal_curves, key=lambda c: min(c.probabilities) - max(c.probabilities))[:4]
@@ -156,31 +156,70 @@ def _questions(root: Path, final: Attempt, scenario: str) -> list[str]:
     if final.answers:
         doc.append("## What you said about yourself\n")
         doc.append(_bullets([f"{asked[k].question} **{asked[k].choices[v].answer}**" for k, v in final.answers.items()]))
-    if final.result.answers:
+    answers = final.result.shown.answers
+    if answers:
         doc.append("## What only you can tell\n")
         doc.append(
             f"No source can settle these. Find your answer to see the probability in “{scenario}”, with the 90% range "
             "over everything else unknown. Where one answer ends and the next begins is an assumption.\n"
         )
-    for a in final.result.answers:
+    for a in answers:
         doc.append(f"**{asked[a.parameter].question}**\n")
-        rows = [[k, c.answer, f"{e.probability:.0%}", f"{e.interval.low:.0%} to {e.interval.high:.0%}"]
+        rows = [[k, c.answer, "too few lives" if e.probability is None else f"{e.probability:.0%}",
+                 f"{e.interval.low:.0%} to {e.interval.high:.0%}" if e.interval else ""]
                 for k, (c, e) in enumerate(zip(asked[a.parameter].choices, a.choices, strict=True), 1)]  # fmt: skip
         doc.append(_table(["", "Your answer", "Probability", "Range"], rows))
         doc.append(f"```bash\nuv run regret-engine rerun {root} --answer {a.parameter}=1\n```\n")
     return doc
 
 
+def _real_life(final: Attempt) -> list[str]:
+    """What the person said really happened, against what the model produced without knowing it."""
+    c = final.result.calibration
+    if c is None:
+        return []
+    rows = []
+    for f in c.facts:
+        if f.happened is None:
+            rows.append([_label(f.name), f"{f.value:,.10g} in {f.time:.1f}", f"{lives.number(f.low)} to {lives.number(f.high)}",
+                         f"{f.share:.0%} of lives lie below yours"])  # fmt: skip
+        else:
+            when = f" in {f.time:.1f}" if f.time else ""
+            rows.append([_label(f.name), ("happened" if f.happened else "has not happened") + when, "",
+                         f"{f.share:.0%} of lives agree" + (" (whatever the date)" if f.time else "")])  # fmt: skip
+    doc = [
+        f"## Checked against your real life\n\nThe model was written and simulated without these facts about “{_label(c.scenario)}”:\n",
+        _table(["", "Your life", "90% of simulated lives", "Where yours falls"], rows),
+    ]
+    if c.problem:
+        return [*doc, f"**No match.** {c.problem} The figures below ignore these facts.\n"]
+    doc.append(
+        f"About {c.effective:,.0f} of {c.tried:,} simulated lives went like that. The figures below are for those people "
+        "alone, on every path. A close match shows that the model can produce your life, not that it explains it.\n"
+    )
+    plain, r = final.result, final.result.shown
+
+    def cell(x, s, everything):
+        return f"{x.scenarios[s].probability:.0%}" + (f" ({everything.low:.0%} to {everything.high:.0%})" if s == x.primary else "")  # fmt: skip
+
+    doc.append(_table(["Probability of the outcome", "All simulated people", "People like you"],
+                      [[_label(s), cell(plain, s, plain.probability_interval_all), cell(r, s, r.probability_interval_all)]
+                       for s in plain.scenarios]))  # fmt: skip
+    return doc
+
+
 def _lives(root: Path, h: Hypothesis, final: Attempt, image: str, headline: str) -> list[str]:
     """The lives section of the report, and the page to explore them."""
-    r, sample = final.result, lives.load_lives(root, h)
+    r = final.result.shown
+    sample = lives.load_lives(lives.load_samples(root, r.calibrated), h)
     asked = {p.name: p.ask for p in final.proposal.spec.parameters if p.ask}
     lives.write_explorer(root, h, r, sample, headline, SERIES, asked)
     names = [s.name for s in h.scenarios]
     doc = [
         "## The lives\n",
         "Each thin line is one simulated life. The thick line is the median and the dashed lines hold 90% of all "
-        "lives. Open [lives.html](lives.html) in a browser to pick out single lives.\n",
+        "lives. Open [lives.html](lives.html) in a browser to pick out single lives."
+        + (" Rings mark what really happened to you.\n" if r.calibrated else "\n"),
         image,
         "How often each turning point happens, with the 90% range over what is unknown:\n",
     ]
@@ -207,13 +246,16 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
     if registry.synthetic:
         doc.append("> **Synthetic test data.** This run used made-up fixtures. Nothing here is historical evidence.\n")
     doc.append(f"**{STATUS[verdict.status]}**\n\n{_bullets(verdict.reasons)}")
+    if verdict.close_call:
+        doc.append(f"> **Close call.** {verdict.close_call}\n")
     images = {}
     if final:
-        r = final.result
+        r = final.result.shown
         images = figures(root, h, final)
         main, everything = r.scenarios[r.primary], r.probability_interval_all
         headline = (
-            f"**{main.probability:.0%}** in the scenario “{_label(r.primary)}”, averaged over everything unknown. "
+            f"**{main.probability:.0%}** in the scenario “{_label(r.primary)}”, averaged over everything unknown"
+            f"{f', among simulated people whose life in “{_label(r.calibration.scenario)}” went like yours' if r.calibrated else ''}. "
             f"Depending on the unknowns, the probability lies between {everything.low:.0%} and {everything.high:.0%} "
             f"(90% range).\n"
         )
@@ -229,10 +271,15 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
                 f"{world.low:.0%} and {world.high:.0%}.\n"
             )
         doc.append(headline)
+        doc += _real_life(final)
         if h.tracks:
-            doc += _lives(root, h, final, images["lives"], headline if verdict.status == "insufficient_evidence" else
-                          f"{h.outcome} In “{_label(r.primary)}”: {main.probability:.0%} of lives, "
+            summary = headline if verdict.status == "insufficient_evidence" else (
+                          f"{h.outcome} In “{_label(r.primary)}”: {main.probability:.0%} of lives"
+                          f"{' that fit your real one' if r.calibrated else ''}, "
                           f"{everything.low:.0%} to {everything.high:.0%} depending on what is unknown.")  # fmt: skip
+            if verdict.close_call:
+                summary += f" Close call: {verdict.close_call}"
+            doc += _lives(root, h, final, images["lives"], summary)
         doc += ["## The outcome you asked about\n", images["probability"]]
         rows = []
         for s in h.scenarios:
@@ -292,6 +339,8 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
                 )
             )
         doc.append("## Sensitivity\n")
+        if final.result.calibrated:
+            doc.append("Measured over all simulated lives, before comparing them with your real one.\n")
         doc.append(images.get("sensitivity", "No single parameter moves the probability by half a point or more.\n"))
         doc.append(_table(["Parameter", "Origin", "Low → high", "Probability at low", "at high"],
                           [[f"`{s.parameter}`", KINDS[s.kind], f"{s.low_value:.4g} → {s.high_value:.4g}",

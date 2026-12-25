@@ -12,13 +12,26 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from .config import Budget
-from .llm import BudgetExceeded, LLMError, make_provider
-from .modeling import execute, load_attempts, narrow
-from .pipeline import run_experiment
+from .lives import number
+from .llm import BudgetExceeded, LLMError, explain, make_provider
+from .modeling import compare_with, execute, load_attempts, narrow, renew
+from .pipeline import run_experiment, state, with_close_call
 from .report import write_report
 from .sandbox import SandboxError, SandboxUnavailable
-from .schemas import EvidenceRegistry, Hypothesis, InterviewTurn, ModelSpec, Parameter, SimulationResult, Verdict
+from .schemas import (
+    Calibration,
+    EvidenceRegistry,
+    Fact,
+    Hypothesis,
+    InterviewTurn,
+    ModelSpec,
+    Parameter,
+    SimulationResult,
+    Verdict,
+)
 
 
 def _pair(text: str) -> tuple[str, float]:
@@ -29,6 +42,53 @@ def _pair(text: str) -> tuple[str, float]:
         return name.strip(), float(value)
     except ValueError:
         raise argparse.ArgumentTypeError(f"expected name=number, got {text!r}") from None
+
+
+def _stated(text: str) -> tuple[str, float | None, str]:
+    left, sep, value = text.partition("=")
+    name, at, when = left.partition("@")
+    try:
+        if not sep or not value.strip():
+            raise ValueError
+        return name.strip(), float(when) if at else None, value.strip()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected name=value or name@year=value, got {text!r}") from None
+
+
+def _fact(hypothesis: Hypothesis, name: str, time: float | None, text: str) -> Fact:
+    """A track's value (today unless a year is given), or whether or in which year an event happened."""
+    now = hypothesis.as_of_year
+    if hypothesis.timeline is None or now is None or now <= hypothesis.timeline.start:
+        raise ValueError("this experiment has no real past to compare with")
+    start, now = hypothesis.timeline.start, min(now, hypothesis.timeline.end)
+
+    def moment(year):  # a bare year means some time in it, within the part of it that has been lived
+        if year != int(year):
+            return year
+        middle = min(year + 0.5, now) if year == int(now) else year + 0.5
+        return max(middle, start) if year == int(start) else middle
+
+    said = {"name": name, "stated_as": "stated by the user"}
+    if name in {e.name for e in hypothesis.events} and time is None:
+        if text.lower() in ("yes", "no"):
+            return Fact(**said, happened=text.lower() == "yes")
+        return Fact(**said, happened=True, time=moment(float(text)))
+    return Fact(**said, time=now if time is None else moment(time), value=float(text))
+
+
+def _with_facts(hypothesis: Hypothesis, stated: list[tuple[str, float | None, str]]) -> list[Fact]:
+    facts = []
+    for name, time, text in stated:
+        try:
+            facts.append(_fact(hypothesis, name, time, text))
+        except ValueError as exc:
+            reason = "expected a number, or yes, no or a year for an event" if "convert" in str(exc) else exc
+            raise ValueError(f"{name}={text}: {reason}") from None
+    try:
+        state(hypothesis, facts)
+    except ValidationError as exc:
+        raise ValueError(explain(exc)) from None
+    return facts
 
 
 def _answer(turn: InterviewTurn) -> list[str]:
@@ -55,6 +115,25 @@ def _ask(hypothesis: Hypothesis) -> None:
                 item.value, item.stated_as = float(answer), "answered when asked"
             except ValueError:
                 print("  Please enter a number.", file=sys.stderr)
+    now = hypothesis.as_of_year
+    if not hypothesis.real or not now or now <= hypothesis.timeline.start:
+        return
+    known = {f.name for f in hypothesis.facts}
+    open_ = [x for x in (*hypothesis.tracks, *hypothesis.events) if x.name not in known]
+    if open_:
+        print("\nHow has it really gone so far? Simulated lives will be compared with it. Press Enter to skip.", file=sys.stderr)
+    for item in open_:
+        how = f"{item.unit}, today" if hasattr(item, "unit") else "yes, no, or the year it happened"
+        while True:
+            print(f"\n{item.description} [{how}]\n  {item.name} = ", end="", file=sys.stderr, flush=True)
+            answer = input().strip()
+            if not answer:
+                break
+            try:
+                hypothesis.facts = state(hypothesis, _with_facts(hypothesis, [(item.name, None, answer)])).facts
+                break
+            except ValueError as exc:
+                print(f"  {exc}", file=sys.stderr)
 
 
 def _choose(parameters: list[Parameter]) -> dict[str, int | None]:
@@ -106,6 +185,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--bridge-dir", type=Path)
     run.add_argument("--reuse", type=Path, metavar="FOLDER",
                      help="keep the framing and evidence of an earlier experiment and improve its model")  # fmt: skip
+    run.add_argument("--fact", type=_stated, action="append", default=[], metavar="NAME[@YEAR]=VALUE",
+                     help="with --reuse: how your real life went; see the same option of rerun")  # fmt: skip
     run.add_argument("--researcher", choices=["auto", "loop", "agent-sdk"], default="auto",
                      help="who does the research: the built-in loop (any provider) or Claude Agent SDK sessions; "
                           "auto picks agent-sdk with the claude-cli provider")  # fmt: skip
@@ -123,6 +204,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="fix a personal input to see its effect; needs no model calls")  # fmt: skip
     rerun.add_argument("--answer", type=_pair, action="append", default=[], metavar="NAME=CHOICE",
                        help="answer one of the report's questions about you, by the number of the answer")  # fmt: skip
+    rerun.add_argument("--fact", type=_stated, action="append", default=[], metavar="NAME[@YEAR]=VALUE",
+                       help="how your real life went: a track's value (today unless you give a year), or yes, no or the "
+                            "year for an event; keeps only simulated lives that went alike")  # fmt: skip
     rerun.add_argument("--unsafe-no-sandbox", action="store_true")
     report = commands.add_parser("report", help="rebuild a finished experiment's report from its saved artifacts")
     report.add_argument("folder", type=Path)
@@ -148,6 +232,9 @@ def _rerun(args) -> int:
     job["correlations"] = [c for c in job["correlations"] if c["a"] not in facts and c["b"] not in facts]
     try:
         answers = _answers(source, args.answer, job)
+        if args.fact:
+            hypothesis = Hypothesis.model_validate_json((args.folder / "hypothesis.json").read_text())
+            compare_with(job, state(hypothesis, _with_facts(hypothesis, args.fact)))
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -157,18 +244,36 @@ def _rerun(args) -> int:
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp) / "simulation"
         shutil.copytree(source, folder)
+        budget = Budget(unsafe=args.unsafe_no_sandbox)
+        if args.fact:
+            renew(job, folder, budget)
         (folder / "job.json").write_text(json.dumps(job))
-        after = execute(folder, Budget(unsafe=args.unsafe_no_sandbox), out="again.json")
-    for name, old in before.scenarios.items():
-        print(f"{name}: {old.probability:.4f} before, {after.scenarios[name].probability:.4f} now")
-    if facts or answers:
-        low, high = after.probability_interval_all.low, after.probability_interval_all.high
+        after = execute(folder, budget, out="again.json")
+    if after.calibration:
+        print(_likeness(after.calibration))
+        if after.calibration.problem:
+            return 0
+    for name, old in before.shown.scenarios.items():
+        print(f"{name}: {old.probability:.4f} before, {after.shown.scenarios[name].probability:.4f} now")
+    if facts or answers or args.fact:
+        low, high = after.shown.probability_interval_all.low, after.shown.probability_interval_all.high
         print(f"90% range for {after.primary}: {low:.0%} to {high:.0%}")
-    if args.seed is None and not facts and not answers:
+    if args.seed is None and not facts and not answers and not args.fact:
         same = before == after
         print("identical" if same else "DIFFERENT")
         return 0 if same else 1
     return 0
+
+
+def _likeness(c: Calibration) -> str:
+    lines = []
+    for f in c.facts:
+        if f.happened is None:
+            lines.append(f"{f.name} at {f.time:.1f}: really {f.value:,.10g}, simulated {number(f.low)} to {number(f.high)}")
+        else:
+            lines.append(f"{f.name}: really {'yes' if f.happened else 'no'}, as in {f.share:.0%} of simulated lives")
+    lines.append(c.problem or f"about {c.effective:,.0f} of {c.tried:,} simulated lives went like the real one")
+    return "\n".join(lines)
 
 
 def _report(folder: Path) -> int:
@@ -180,14 +285,20 @@ def _report(folder: Path) -> int:
     attempts = load_attempts(folder)
     if attempts and (folder / "answers.json").exists():
         attempts[-1].answers = json.loads((folder / "answers.json").read_text())
+    if attempts:
         attempts[-1].result = load("simulation/result.json", SimulationResult)
+    request, verdict = json.loads((folder / "request.json").read_text()), load("verdict.json", Verdict)
+    if attempts:  # verdicts saved by older versions do not mention it
+        verdict = with_close_call(verdict, attempts[-1].result, Budget(**request["budget"]))
     calls = [json.loads(p.read_text()) for p in (folder / "llm_calls").glob("*.json")]
     usage = {"calls": len(calls), "tokens": sum(c["tokens"] for c in calls),
-             "estimated": any(c["tokens_estimated"] for c in calls), "provider": calls[0]["provider"]}  # fmt: skip
+             "estimated": any(c["tokens_estimated"] for c in calls), "provider": request["provider"]}  # fmt: skip
     events = [json.loads(line) for line in (folder / "log.jsonl").read_text().splitlines()]
     notes = [f"Modelling stopped early: {e['reason']}" for e in events if e["event"] == "modelling_stopped"]
+    notes += [f"Your facts and answers could not be used: {e['reason'][:200]}" for e in events
+              if e["event"] == "personal_facts_not_used"]  # fmt: skip
     write_report(folder, load("hypothesis.json", Hypothesis), load("evidence.json", EvidenceRegistry), attempts,
-                 load("verdict.json", Verdict), usage, notes)  # fmt: skip
+                 verdict, usage, notes)  # fmt: skip
     print(folder / "report.md")
     return 0
 
@@ -209,6 +320,17 @@ def main(argv: list[str] | None = None) -> int:
         if not args.question or (args.reuse and not args.out):
             print("give a question, or --reuse together with a new --out folder", file=sys.stderr)
             return 1
+        if args.fact and not args.reuse:
+            print("--fact needs --reuse, because the names come from the framing; in a first run, say it in --context",
+                  file=sys.stderr)  # fmt: skip
+            return 1
+        facts = []
+        if args.fact:
+            try:
+                facts = _with_facts(Hypothesis.model_validate_json((args.reuse / "hypothesis.json").read_text()), args.fact)
+            except ValueError as exc:
+                print(exc, file=sys.stderr)
+                return 1
         slug = re.sub(r"[^a-z0-9]+", "-", args.question.lower()).strip("-")[:60]
         root = args.out or Path("experiments") / slug
         if (root / "report.md").exists():
@@ -223,13 +345,15 @@ def main(argv: list[str] | None = None) -> int:
         verdict = run_experiment(
             args.question, root, make_provider(args.provider, args.model, args.bridge_dir), budget, args.context,
             dict(args.input), args.as_of, _ask if args.interactive else None, _answer if args.interactive else None,
-            choose=_choose if args.interactive else None, reuse=args.reuse,
+            choose=_choose if args.interactive else None, facts=facts, reuse=args.reuse,
             researcher=researcher, agent_model=args.agent_model,
         )  # fmt: skip
     except (LLMError, BudgetExceeded, SandboxUnavailable, SandboxError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"{verdict.status}: {root / 'report.md'}")
+    if verdict.close_call:
+        print(f"Close call. {verdict.close_call}")
     return 0
 
 

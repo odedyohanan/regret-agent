@@ -77,6 +77,18 @@ and `rerun` applies yours, again with no model calls:
 uv run regret-engine rerun experiments/cafe-or-job-3 --answer enjoy_fit=3
 ```
 
+If you really lived one of the paths, say how it went. The engine then keeps only simulated people whose life on that path
+went like yours and shows them on the other paths. It says so if the model almost never produces a life like yours:
+
+```bash
+uv run regret-engine rerun experiments/cafe-or-job-3 --fact personal_savings=250000 --fact day_enjoyment@2022=4 --fact burnout=no
+```
+
+A fact is a track's value (today, or `@year`), or `yes`, `no` or a year for an event. A new interactive run asks for these.
+For a full report and `lives.html`, give the same options to
+`run --reuse FOLDER --out NEW_FOLDER --model-rounds 0 --no-interactive`; that makes no model calls if the last model was
+reviewed.
+
 Improve the model of an earlier experiment without paying for its research again:
 
 ```bash

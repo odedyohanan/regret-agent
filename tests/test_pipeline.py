@@ -224,6 +224,23 @@ def test_wide_ignorance_leads_to_refusal_without_a_headline(tmp_path, store, bud
     root, verdict = run(tmp_path, store, budget, growth(model=model), inputs={"effort": 1})
     assert verdict.status == "insufficient_evidence" and "one fixed person" in " ".join(verdict.reasons)
     assert "No headline probability" in (root / "report.md").read_text()
+    assert verdict.close_call is None
+
+
+def test_a_close_call_is_shown_wherever_the_verdict_is(tmp_path, store, budget):
+    root, verdict = run(tmp_path, store, budget, growth(), inputs={"effort": 1})
+    assert verdict.close_call is None and "Close call" not in (root / "report.md").read_text()
+    width = loaded_width(root)
+    request = json.loads((root / "request.json").read_text())
+    request["budget"]["max_world_width"] = width + 0.01  # as if the limit had been just above
+    (root / "request.json").write_text(json.dumps(request))
+    assert main(["report", str(root)]) == 0
+    assert "Close call" in (root / "report.md").read_text() and "Close call" in (root / "lives.html").read_text()
+
+
+def loaded_width(root):
+    result = modeling.SimulationResult.model_validate_json((root / "simulation/result.json").read_text())
+    return result.probability_interval_world.width
 
 
 def test_critique_drives_revision_and_follow_up_research(tmp_path, store, budget):
@@ -302,7 +319,8 @@ def test_lives_agree_with_the_outcome_and_with_theory(tmp_path, store, budget):
         r = result.scenarios[scenario]
         event = r.events["crossing"]
         assert abs(event.probability - (1 - r.probability)) < 1e-9  # leaving is the opposite of still being there
-        assert event.interval.low <= event.probability <= event.interval.high
+        # nothing is uncertain here, so the range is a point, simulated separately: allow three standard errors
+        assert event.interval.low - 0.03 <= event.probability <= event.interval.high + 0.03
         # 2018 is the first season, so by 2018 + k at most k + 1 seasons have been survived
         expected = [1 - 0.825 ** min(k + 1, seasons) for k in range(7)]
         assert np.allclose(event.by_time, expected, atol=0.04)

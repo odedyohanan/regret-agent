@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -17,29 +16,33 @@ def _year(value: float) -> str:
     return f"{value:.1f}"
 
 
-def as_of_year(hypothesis: Hypothesis) -> float | None:
-    try:
-        day = date.fromisoformat(hypothesis.as_of)
-    except ValueError:
-        return None
-    return day.year + (day.timetuple().tm_yday - 1) / 365.25
+def number(value: float) -> str:
+    """Four digits that matter, written out in full."""
+    return f"{float(f'{value:.4g}'):,.10g}"
 
 
-def load_lives(root: Path, hypothesis: Hypothesis) -> dict[str, dict[str, np.ndarray]]:
+def load_samples(root: Path, calibrated: bool) -> dict[str, np.ndarray]:
+    """Saved arrays, of all lives or only of those like the real one."""
+    saved = np.load(root / "simulation" / "result_samples.npz")
+    if calibrated:
+        return {k[6:]: saved[k] for k in saved.files if k.startswith("like__")}
+    return {k: saved[k] for k in saved.files if not k.startswith("like__")}
+
+
+def load_lives(samples: dict[str, np.ndarray], hypothesis: Hypothesis) -> dict[str, dict[str, np.ndarray]]:
     """Scenario -> saved arrays, cut to the lives that meet the condition in every scenario, so indexes line up."""
-    samples = np.load(root / "simulation" / "result_samples.npz")
     names = [s.name for s in hypothesis.scenarios]
     count = min(len(samples[f"{s}__track:{t.name}"]) for s in names for t in hypothesis.tracks)
     kept = np.all([samples[f"{s}__condition"][:count] for s in names], axis=0)
     keys = [f"track:{t.name}" for t in hypothesis.tracks] + [f"event:{e.name}" for e in hypothesis.events]
     lives = {s: {k: samples[f"{s}__{k}"][:count][kept] for k in [*keys, "outcome"]} for s in names}
-    lives["answers"] = {k[8:]: samples[k][:count][kept] for k in samples.files if k.startswith("answer__")}
+    lives["answers"] = {k[8:]: samples[k][:count][kept] for k in samples if k.startswith("answer__")}
     return lives
 
 
 def path_figure(axes, hypothesis, result: SimulationResult, lives, colours, label):
     """Rows are tracks, columns are scenarios."""
-    now = as_of_year(hypothesis)
+    now = hypothesis.as_of_year
     for row, track in zip(axes, hypothesis.tracks, strict=True):
         shown = [lives[s.name][f"track:{track.name}"][:SHOWN] for s in hypothesis.scenarios]
         # One extreme life must not flatten all the others.
@@ -56,6 +59,11 @@ def path_figure(axes, hypothesis, result: SimulationResult, lives, colours, labe
                 ax.axvline(now, color="#666666", lw=0.8)
                 ax.annotate("now", (now, 1), xycoords=("data", "axes fraction"), xytext=(3, -9),
                             textcoords="offset points", fontsize=8, color="#666666")  # fmt: skip
+            if result.calibrated and scenario.name == result.calibration.scenario:
+                real = [f for f in result.calibration.facts if f.name == track.name]
+                (rings,) = ax.plot([f.time for f in real], [f.value for f in real], "o", ms=7, mfc="white", mec="#191919", mew=2,
+                                   clip_on=False, zorder=5)  # fmt: skip
+                rings.set_in_layout(False)  # or an unclipped ring at the edge squeezes the panels
             ax.set_ylim(low - pad, high + pad)
             ax.set_xlim(result.timeline[0], result.timeline[-1])
             ax.xaxis.set_major_locator(_whole_years())
@@ -75,7 +83,7 @@ def tell(hypothesis: Hypothesis, times: list[float], life: dict[str, np.ndarray]
     """One life in words, straight from the simulated numbers."""
     happened = sorted((float(life[f"event:{e.name}"][i]), e.name.replace("_", " ")) for e in hypothesis.events)
     steps = [f"{_year(when)} {what}" for when, what in happened if np.isfinite(when)] or ["none of the events"]
-    ends = [f"{t.name.replace('_', ' ')} {life[f'track:{t.name}'][i][-1]:,.4g} {t.unit}" for t in hypothesis.tracks]
+    ends = [f"{t.name.replace('_', ' ')} {number(life[f'track:{t.name}'][i][-1])} {t.unit}" for t in hypothesis.tracks]
     return f"{'; '.join(steps)}. In {_year(times[-1])}: {', '.join(ends)}."
 
 
@@ -90,7 +98,7 @@ def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult,
                    colours: list[str], asked: dict) -> None:  # fmt: skip
     """A single self-contained page: every line is a life, and picking one shows that person on every path."""
 
-    def number(x) -> float | None:
+    def short(x) -> float | None:
         return float(f"{x:.5g}") if np.isfinite(x) else None
 
     data = {
@@ -98,7 +106,7 @@ def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult,
         "headline": headline,
         "outcome": hypothesis.outcome,
         "times": [round(t, 3) for t in result.timeline],
-        "now": as_of_year(hypothesis),
+        "now": hypothesis.as_of_year,
         "tracks": [t.model_dump() for t in hypothesis.tracks],
         "events": [e.model_dump() for e in hypothesis.events],
         "primary": hypothesis.counterfactual.name.replace("_", " "),
@@ -106,7 +114,10 @@ def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult,
             {
                 "question": asked[a.parameter].question,
                 "answers": [c.answer for c in asked[a.parameter].choices],
-                "chance": [[c.probability, c.interval.low, c.interval.high] for c in a.choices],
+                "chance": [
+                    [c.probability, c.interval.low, c.interval.high] if c.interval and c.probability is not None else None
+                    for c in a.choices
+                ],
                 "of": [int(x) for x in lives["answers"][a.parameter][:SHOWN]],
             }
             for a in result.answers
@@ -116,8 +127,11 @@ def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult,
                 "name": s.name.replace("_", " "),
                 "description": s.description,
                 "colour": colours[k],
+                "real": [
+                    [f.name, f.time, f.value] for f in result.calibration.facts if f.value is not None
+                ] if result.calibrated and s.name == result.calibration.scenario else [],
                 "quantiles": {
-                    t: {e: [number(x) for x in q[e]] for e in ("q05", "q50", "q95")}
+                    t: {e: [short(x) for x in q[e]] for e in ("q05", "q50", "q95")}
                     for t, q in result.scenarios[s.name].tracks.items()
                 },
                 "chance": {
@@ -125,11 +139,11 @@ def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult,
                     for e, v in result.scenarios[s.name].events.items()
                 },
                 "paths": {
-                    t.name: [[number(x) for x in row] for row in lives[s.name][f"track:{t.name}"][:SHOWN]]
+                    t.name: [[short(x) for x in row] for row in lives[s.name][f"track:{t.name}"][:SHOWN]]
                     for t in hypothesis.tracks
                 },
                 "when": {
-                    e.name: [number(x) for x in lives[s.name][f"event:{e.name}"][:SHOWN]] for e in hypothesis.events
+                    e.name: [short(x) for x in lives[s.name][f"event:{e.name}"][:SHOWN]] for e in hypothesis.events
                 },
                 "hit": [bool(x) for x in lives[s.name]["outcome"][:SHOWN]],
             }

@@ -11,7 +11,8 @@ later simulate many versions of each path. Your job is to learn what it needs to
 - First understand what they are picturing: the exact alternatives, when they part, how far ahead to look, and what
   would make one life better than another in their own eyes. People often name one measure and mean another.
 - Then ask for the facts about them that would move the result most, as they stood when the paths part. If one path is
-  what really happened, ask how it went.
+  what really happened, ask how it went: where they stand today on what they care about, in numbers if they can, and
+  which turning points came when. Simulated lives will be checked against that.
 - Ask only what matters for this particular question, and nothing they already told you. Build on their answers.
 - Ask few questions per turn, in plain words, one fact each. They may skip any. Do not ask a skipped one again.
 - Return no questions once more answers would hardly change the result.
@@ -32,6 +33,10 @@ You never estimate the probability yourself; another program computes it.
 - List the variables that drive the outcome and what each depends on.
 - List personal inputs: facts only this person knows and that would move the answer. Keep to the few that matter most.
   Fill `value` only if the user stated it. Never infer one from typical people.
+- `real`: the scenario this person has really been living, if one of them has begun. `facts`: what they said about how it
+  went after the paths parted, as values of your tracks and events. Only what they said, in their units converted to
+  yours. Such facts do not belong in personal inputs, settings or interpretation choices: they are kept from the
+  model's author, so that the simulation can be tested against them.
 - If the question presupposes an event, make it the population condition or an explicit scenario fact, and say which
   you chose.
 - Say how you resolved each ambiguity, and what cannot be known from public data."""
@@ -138,6 +143,8 @@ Rules, checked automatically:
 - Paths should look like lives: luck arrives over time and events cause jumps. Do not add noise for looks.
 - simulate() runs once per scenario with the same people and the same rng seed. Draw a person's traits first and in the
   same order whatever the scenario, so that life number i is the same person on each path.
+- Luck that would find the person on any path, such as the times they live in, is drawn once and used on all. Luck that
+  belongs to one path has draws of its own, made in every scenario, so that it never stands in for another path's luck.
 - People who make a choice differ from those who do not. Do not credit the choice with that difference; if the evidence
   cannot separate them, use a parameter for it.
 - Make dependence explicit: `dependencies` for causal structure, `correlations` for parameters that move together, and

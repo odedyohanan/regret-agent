@@ -160,6 +160,12 @@ def build_job(proposal: ModelProposal, hypothesis: Hypothesis, registry: Evidenc
     }
 
 
+def renew(job: dict, folder: Path, budget: Budget) -> None:
+    """Use the present runner on a saved model: an older one may know nothing of facts, and draws rougher ranges."""
+    job["outer"], job["inner"] = budget.outer, budget.inner
+    shutil.copy(runner.__file__, folder / "runner.py")
+
+
 def execute(folder: Path, budget: Budget, out: str = "result.json") -> SimulationResult:
     run_python("runner.py", ["job.json", out], folder, timeout=budget.simulation_seconds, unsafe=budget.unsafe)
     return SimulationResult.model_validate_json((folder / out).read_text())
@@ -183,6 +189,18 @@ def narrow(job: dict, answers: dict[str, int]) -> None:
         if p["name"] in answers:
             cuts, k = [None, *p["ask"], None], answers[p["name"]]
             p["distribution"]["within"], p["ask"] = [cuts[k], cuts[k + 1]], None
+
+
+def compare_with(job: dict, hypothesis: Hypothesis) -> None:
+    """Have the simulation keep the lives that went like the person's real one."""
+    if not hypothesis.facts:
+        return
+    end = hypothesis.timeline.end
+    job["facts"] = {
+        "scenario": hypothesis.lived,
+        "now": min(hypothesis.as_of_year or end, end),
+        "facts": [f.model_dump(exclude={"stated_as"}) for f in hypothesis.facts],
+    }
 
 
 def open_questions(attempt: Attempt, least: float) -> list[Parameter]:
@@ -293,7 +311,7 @@ def blind(result: SimulationResult) -> str:
 def propose(hypothesis: Hypothesis, registry: EvidenceRegistry, llm: LLM, root: Path, budget: Budget, log: Log,
             version: int, previous: Attempt | None) -> Attempt:  # fmt: skip
     """Ask for a model and repair it until it passes validation and runs."""
-    base = f"Hypothesis:\n{hypothesis.model_dump_json()}\n\n{describe_evidence(registry)}"
+    base = f"Hypothesis:\n{json.dumps(hypothesis.without_facts())}\n\n{describe_evidence(registry)}"
     if previous:
         base += (
             f"\n\nDiagnostics of version {previous.version}:\n{blind(previous.result)}\n\nReview:\n{previous.critique.model_dump_json()}\n\n"
@@ -338,7 +356,7 @@ def review(hypothesis: Hypothesis, registry: EvidenceRegistry, attempt: Attempt,
     past = "\n".join(f"v{a.version}: {a.critique.model_dump_json()}" for a in history if a.critique) or "none"
     note = "" if more_research else "\nNo research budget is left, so do not request follow-up research."
     prompt = (
-        f"Hypothesis:\n{hypothesis.model_dump_json()}\n\n{describe_evidence(registry)}\n\n"
+        f"Hypothesis:\n{json.dumps(hypothesis.without_facts())}\n\n{describe_evidence(registry)}\n\n"
         f"Model, version {attempt.version}:\n{attempt.proposal.spec.model_dump_json()}\n\nCode:\n{attempt.proposal.code}\n\n"
         f"Diagnostics:\n{blind(attempt.result)}\n\nEarlier reviews:\n{past}{note}"
     )

@@ -23,27 +23,41 @@ not good enough. The LLM never states a probability. Mortgage and cities were on
 | 6 | Whole lives over time, turning points, interview, `lives.html` | Done |
 | 7 | Faster and cheaper runs, separate budgets | Done |
 | 8 | Ask about personal unknowns that decide a result; `--reuse`, `--answer` | Done |
+| 9 | Compare with the real life: facts, `--fact`, only people who went alike | Done |
 
 ## Now
 
 `experiments/cafe-or-job-3` (invented person) reuses the evidence of `cafe-or-job-2` and gives a conditional estimate:
-54% overall, 29% to 83% by the answer to one question. Details in `docs/EVALUATION.md`. Nothing is in progress. Nothing
-since the first commit is committed.
+54% overall, 29% to 83% by the answer to one question. `experiments/cafe-or-job-real-life` adds invented facts about the
+path really lived: 60%, with hardly a narrower range. Details in `docs/EVALUATION.md`. Nothing is in progress.
+Everything is committed locally; there is no remote.
+
+The plain 90% range now uses 2,000 people instead of 200 and is steady to about 1 point (2 for `japanese-n2-agent-sdk`).
+Measured that way, `moscow-mortgage` and `japanese-n2-agent-sdk` sit right at the 60-point limit; see "How steady the
+ranges are" in `docs/EVALUATION.md`. Saved experiments keep their own runner and results. Reports now warn when a verdict
+is within 5 points of that limit; `regret-engine report <folder>` adds the warning to a saved run.
 
 ## Next
 
-Nothing agreed. Most useful: calibrate on the real life (see Ideas), and try a choice between countries or universities.
+Nothing agreed. Most useful: a live run on another kind of choice, such as countries or universities, by someone who
+answers about their own life. It would also test the parts under "Not verified".
+
+```bash
+uv run regret-engine run "What if ..." --provider claude-cli
+```
 
 ## Not verified
 
 - Answering the deciding questions in the terminal during a live run: tests only. `rerun --answer` was used on real data.
+- Facts found by the interview and framing prompts in a live run, and the terminal questions about the real path: tests
+  with scripted replies only. `--fact` was used on the real cafe model.
+- The new prompt rule about shared luck: no model has been written under it yet.
 - The `anthropic` and `openai` providers, and Brave search, have never made a real call.
 - Live estimate of output tokens in Agent SDK sessions: unit test only.
 
 ## Ideas, not agreed
 
-- Calibrate on the real life: keep only simulated people whose lives match what really happened, then show them on the
-  other path.
+- The range for people who went like the real life still uses about 200 people when such lives are rare.
 - Let an interrupted run resume.
 - Limit the time of a research session.
 - Rerun the mortgage experiment with the new evidence on how long loans last, which was a gap in the first run.
@@ -58,3 +72,6 @@ Nothing agreed. Most useful: calibrate on the real life (see Ideas), and try a c
   Measured where time and tokens go.
 - 2026-12-25: Built milestone 7 and reran the cafe question; found that unknown personal fit drives the range.
 - 2026-12-25: Built milestone 8 and got the first conditional answer to the cafe question.
+- 2026-12-25: Built milestone 9, checked it against exact answers, and tried it on the cafe model with invented facts.
+- 2026-12-25: Made the plain 90% ranges steadier and found two saved verdicts sitting on the limit. Added a
+  close-call warning.
