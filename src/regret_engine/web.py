@@ -187,6 +187,8 @@ class DocumentStore:
         self._lock = threading.Lock()
         folder.mkdir(parents=True, exist_ok=True)
         for meta in folder.glob("*/source.json"):
+            if not (meta.parent / "text.txt").exists():
+                continue  # copied text is not kept in git; the source is downloaded again if needed
             source = Source.model_validate_json(meta.read_text())
             self.sources[source.doc_id] = source
 

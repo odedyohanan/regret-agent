@@ -113,6 +113,10 @@ Rebuild a report from saved artifacts with `regret-engine report <folder>`. Resu
 | `model/v1…` | Every model version with its results and review |
 | `log.jsonl`, `llm_calls/` | Event log and every prompt and reply |
 
+Text copied from web sources may be copyrighted, so git ignores it: `raw` and `text.txt` in `documents/`, `document` in
+`extraction/`, and the research calls in `llm_calls/`. Simulations and reports work without them. To recheck a quote, open
+the address in `source.json`; its `sha256` shows whether the page is still the same.
+
 `llm_calls/` and `hypothesis.json` contain whatever you said about yourself.
 
 ## Test

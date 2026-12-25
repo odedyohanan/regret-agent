@@ -5,5 +5,8 @@ __pycache__/
 bridge/
 .env
 .env.*
-# Original web downloads; the extracted text.txt beside each one is tracked
+# Text copied from web sources, which may be copyrighted: originals, their text, and calls that quote whole pages
 experiments/*/documents/*/raw
+experiments/*/documents/*/text.txt
+experiments/*/extraction/*/document
+experiments/*/llm_calls/*-research.json

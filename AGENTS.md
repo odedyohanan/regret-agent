@@ -54,6 +54,7 @@ To debug a run, read its `log.jsonl`, then `llm_calls/`.
 - Every parameter has a verified source or is labelled an assumption. Never weaken a check to make a run pass.
 - Test fixtures are synthetic and must never be presented as evidence.
 - `runner.py` depends only on NumPy and SciPy, so saved experiments run on their own.
-- The repository may become public. Commit no home folder paths, usernames or work email addresses.
+- The repository may become public. Commit no home folder paths, usernames, work email
+  addresses or text copied from sources (see `.gitignore`).
 - Do not hand-edit files in `experiments/`. They record what actually ran.
 - Keep it small: no new frameworks or infrastructure without a need shown by a run.

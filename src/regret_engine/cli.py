@@ -290,10 +290,11 @@ def _report(folder: Path) -> int:
     request, verdict = json.loads((folder / "request.json").read_text()), load("verdict.json", Verdict)
     if attempts:  # verdicts saved by older versions do not mention it
         verdict = with_close_call(verdict, attempts[-1].result, Budget(**request["budget"]))
-    calls = [json.loads(p.read_text()) for p in (folder / "llm_calls").glob("*.json")]
-    usage = {"calls": len(calls), "tokens": sum(c["tokens"] for c in calls),
-             "estimated": any(c["tokens_estimated"] for c in calls), "provider": request["provider"]}  # fmt: skip
     events = [json.loads(line) for line in (folder / "log.jsonl").read_text().splitlines()]
+    calls = [e for e in events if e["event"] == "llm_call"]  # the log is complete; saved research calls may be left out
+    saved = [json.loads(p.read_text()) for p in (folder / "llm_calls").glob("*.json")]
+    usage = {"calls": len(calls), "tokens": sum(e["tokens"] for e in calls),
+             "estimated": any(c["tokens_estimated"] for c in saved), "provider": request["provider"]}  # fmt: skip
     notes = [f"Modelling stopped early: {e['reason']}" for e in events if e["event"] == "modelling_stopped"]
     notes += [f"Your facts and answers could not be used: {e['reason'][:200]}" for e in events
               if e["event"] == "personal_facts_not_used"]  # fmt: skip

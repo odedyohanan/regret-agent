@@ -75,3 +75,5 @@ uv run regret-engine run "What if ..." --provider claude-cli
 - 2026-12-25: Built milestone 9, checked it against exact answers, and tried it on the cafe model with invented facts.
 - 2026-12-25: Made the plain 90% ranges steadier and found two saved verdicts sitting on the limit. Added a
   close-call warning.
+- 2026-12-25: Prepared the repository for publishing: history rewritten without private paths or copied source texts, which
+  stay on the author's disk and are ignored by git. Not pushed.
