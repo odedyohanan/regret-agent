@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+bridge/
+.env
+.env.*
+# Original web downloads; the extracted text.txt beside each one is tracked
+experiments/*/documents/*/raw
