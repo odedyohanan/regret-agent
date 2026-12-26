@@ -167,6 +167,8 @@ def test_schema_rejects_cycles_and_bad_distributions():
 def test_scenarios_share_settings():
     with pytest.raises(ValidationError, match="same setting names"):
         Hypothesis.model_validate(hypothesis([], {"a": 1}, {"b": 1}))
+    with pytest.raises(ValidationError, match="'report'"):
+        Hypothesis.model_validate(hypothesis([], {"report": 1}, {"report": 1}))
 
 
 @pytest.mark.parametrize(

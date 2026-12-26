@@ -39,6 +39,28 @@ def test_a_rare_condition_gets_more_lives_per_person(tmp_path):
     assert abs(got["low"] - 0.05) < 0.04 and abs(got["high"] - 0.95) < 0.04
 
 
+def test_metrics_may_be_left_out_of_runs_that_do_not_report_them(tmp_path):
+    lean = MODEL.replace("    return {", """    if not scenario["report"]:
+        return {"outcome": x > 0, "paths": {"level": x[:, None] * data["timeline"]["time"]}, "events": {"up": when}}
+    return {""")
+    assert ranges(tmp_path, lean) == ranges(tmp_path)
+    with pytest.raises(ValueError, match="simulate\\(\\) returned"):  # the runs that do report need them all
+        ranges(tmp_path, lean.replace("if not", "if"))
+
+
+@pytest.mark.parametrize(
+    "old,new,what",
+    [
+        ('"outcome": x > 0', '"outcome": x > (0 if scenario["report"] else 0.1)', "outcome"),
+        ("np.where(x > 0, 0.5,", 'np.where(x > 0, 0.5 if scenario["report"] else 1,', "event:up"),
+        ("luck, other =", 'rng.random(0 if scenario["report"] else 1)\n    luck, other =', "track:level"),
+    ],
+)
+def test_leaving_metrics_out_must_not_change_a_life(tmp_path, old, new, what):
+    with pytest.raises(ValueError, match=f"{what} in changed changes with scenario"):
+        ranges(tmp_path, MODEL.replace(old, new))
+
+
 def test_blocks_are_put_back_in_order(tmp_path):
     j = job(tmp_path)
     engine = runner.Engine(j, tmp_path)

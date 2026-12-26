@@ -2,7 +2,7 @@
 
 Where the project stands. Read this first when resuming, and update it before stopping (rules in [AGENTS.md](AGENTS.md)).
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 
 ## Goal
 
@@ -37,6 +37,14 @@ Measured that way, `moscow-mortgage` and `japanese-n2-agent-sdk` sit right at th
 ranges are" in `docs/EVALUATION.md`. Saved experiments keep their own runner and results. Reports now warn when a verdict
 is within 5 points of that limit; `regret-engine report <folder>` adds the warning to a saved run.
 
+`benchmarks/gpu` compares the mortgage model in NumPy, Numba, JAX and Rust, on the CPU and the Mac GPU. A full engine run
+takes 13.5 s today, 3.0 s with Numba and 0.5 s with Rust on the GPU, with the same outcome for every life compared. On
+the heavier `cafe-or-job-3`, Numba takes 9.8 s instead of 22.5 s. The engine uses none of it.
+
+What it did lead to: models are now told in `scenario["report"]` whether the report needs their metrics, and may skip
+costly ones otherwise; `runner.py` rejects a model whose lives change with it. A copy of the `cafe-or-job-3` model that
+uses the flag runs in about half the time with an identical result.
+
 ## Next
 
 Nothing agreed. Most useful: a live run on another kind of choice, such as countries or universities, by someone who
@@ -51,7 +59,7 @@ uv run regret-engine run "What if ..." --provider claude-cli
 - Answering the deciding questions in the terminal during a live run: tests only. `rerun --answer` was used on real data.
 - Facts found by the interview and framing prompts in a live run, and the terminal questions about the real path: tests
   with scripted replies only. `--fact` was used on the real cafe model.
-- The new prompt rule about shared luck: no model has been written under it yet.
+- The new prompt rules about shared luck and `scenario["report"]`: no model has been written under them yet.
 - The `anthropic` and `openai` providers, and Brave search, have never made a real call.
 - Live estimate of output tokens in Agent SDK sessions: unit test only.
 
@@ -77,3 +85,5 @@ uv run regret-engine run "What if ..." --provider claude-cli
   close-call warning.
 - 2026-12-25: Prepared the repository for publishing: history rewritten without private paths or copied source texts, which
   stay on the author's disk and are ignored by git. Not pushed.
+- 2026-12-26: Compared Python, JAX and Rust versions of the mortgage model on the CPU and the Mac GPU, in `benchmarks/gpu`,
+  and tried Numba on the cafe model. Added `scenario["report"]`, so that models can skip unused metrics.

@@ -110,6 +110,7 @@ Return a spec and a Python program (numpy, scipy and math only) that defines:
         # data[dataset_id][column]: observed historical data as arrays (text columns are string arrays).
         # data["timeline"]["time"]: the T simulated times, decimal years.
         # scenario[setting]: float from the hypothesis settings.
+        # scenario["report"]: True in the few runs whose metrics are reported, False in the many that only need the lives.
         return {"outcome": bool array (n,), "<metric>": float array (n,), ...,   # optional "condition": bool (n,)
                 "paths": {"<track>": float array (n, T)}, "events": {"<event>": float array (n,)}}
 
@@ -158,6 +159,9 @@ Rules, checked automatically:
 - An effect with no evidence behind it must not last for ever or act twice through different routes.
 - One life must not depend on the other lives in the batch. Solve for a level in closed form or in estimate(); do not
   search for it by simulating repeatedly. 20,000 lives in one scenario should take well under a second.
+- Most runs have scenario["report"] False. Then leave out every metric that takes real work beyond the lives themselves,
+  such as one that needs another variant of the life, and skip that work. It must change nothing else: the same random
+  draws in the same order, and the same outcome, condition, paths and events for every life.
 - Vectorise over n. Guard against division by zero. Metrics must be finite everywhere, for every scenario.
 - Metrics should let a reader see why the outcome does or does not happen.""".replace(
     "{literals}", ", ".join(f"{v:g}" for v in sorted(UNIT_LITERALS))

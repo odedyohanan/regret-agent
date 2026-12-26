@@ -135,6 +135,8 @@ class Hypothesis(Strict):
             raise ValueError("scenario names must be unique")
         if len({frozenset(s.settings) for s in self.scenarios}) != 1:
             raise ValueError("every scenario must define the same setting names")
+        if "report" in self.scenarios[0].settings:
+            raise ValueError("a setting cannot be called 'report'; the engine uses that name")
         inputs = [p.name for p in self.personal_inputs]
         if len(set(inputs)) != len(inputs):
             raise ValueError("personal input names must be unique")

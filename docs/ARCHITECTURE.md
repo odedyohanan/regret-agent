@@ -37,6 +37,10 @@ The framing step chooses, for each question, up to four *tracks* (sides of a lif
 simulated life. `runner.py` rejects missing or malformed paths and computes the quantiles, the share of lives with each
 event by each date, and a 90% range for each event.
 
+Most of a run measures ranges and sensitivities, which need the lives but not the metrics. In those calls
+`scenario["report"]` is false, and the program may skip metrics that are costly to compute. `runner.py` simulates a batch
+both ways and rejects a program whose lives differ. Programs from before this flag ignore it and work as they did.
+
 Life number *i* has the same traits and the same stream of random draws in every scenario. `lives.html` shows both side by
 side. Which luck the paths share is the model's assumption, not something data can show. The model prompt asks for luck
 that would find the person anywhere to be shared, and for the rest to have draws of its own.

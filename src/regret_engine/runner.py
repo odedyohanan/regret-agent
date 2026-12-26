@@ -7,6 +7,7 @@ Depends only on NumPy and SciPy, so an experiment can be re-run without the rest
 The model file defines
     simulate(rng, n, p, data, scenario) -> {"outcome": bool[n], "condition": bool[n] (optional), <metric>: float[n],
         "paths": {<track>: float[n, times]}, "events": {<event>: float[n], the time it happens or inf}}
+        scenario["report"] is true only in the runs whose metrics are reported; in the others they may be left out
     estimate(rng, n, data) -> {<estimated parameter>: float[n]}        (only if some parameters are estimated)
 """
 
@@ -159,18 +160,21 @@ class Engine:
         p.update(self.fit(seed, n))
         return p
 
-    def simulate(self, seed, p, scenario, paths=False):
-        """Flat dict of arrays. Paths are large, so they are checked always but returned only on request."""
+    def simulate(self, seed, p, scenario, paths=False, report=False):
+        """Flat dict of arrays. Paths are large, so they are checked always but returned only on request.
+
+        `report` asks for every metric. Most runs only need the outcome and events, so a model may then do less.
+        """
         n = len(next(iter(p.values())))
         parts = []
         for k, start in enumerate(range(0, n, CHUNK)):
             piece = Tracked({name: v[start : start + CHUNK].copy() for name, v in p.items()})
             m = min(CHUNK, n - start)
             data = {d: {c: v.copy() for c, v in cols.items()} for d, cols in self.data.items()}
-            settings = dict(self.job["scenarios"][scenario])
+            settings = {**self.job["scenarios"][scenario], "report": report}
             out = self.model.simulate(stream(seed, 3, k), m, piece, data, settings)
             self.read |= piece.read
-            parts.append(self.check(out, m, paths))
+            parts.append(self.check(out, m, paths, report))
         return {key: np.concatenate([part[key] for part in parts]) for key in parts[0]}
 
     def lives(self, out, n, paths):
@@ -196,11 +200,12 @@ class Engine:
                     clean[f"event:{name}"] = np.where(value <= self.times[-1], value, np.inf)
         return clean
 
-    def check(self, out, n, paths):
+    def check(self, out, n, paths, report):
         out = dict(out)
         clean = self.lives(out, n, paths)
         want = set(self.job["metrics"]) | {"outcome"}
-        if set(out) - {"condition"} != want:
+        got = set(out) - {"condition"}
+        if not got <= want or "outcome" not in got or (report and got != want):
             raise ValueError(f"simulate() returned {sorted(out)}, expected {sorted(want)} and optionally condition")
         for key, value in out.items():
             value = np.asarray(value)
@@ -216,6 +221,19 @@ class Engine:
             clean[key] = value
         clean.setdefault("condition", np.ones(n, dtype=bool))
         return clean
+
+
+def same_without_report(engine, seed, p, scenario, full):
+    """The runs that skip the report's metrics must simulate the same lives as the ones that do not."""
+    n = min(CHUNK, len(full["outcome"]))
+    short = engine.simulate(seed, {name: v[:n] for name, v in p.items()}, scenario, paths=True)
+    for key, value in short.items():
+        if key not in engine.job["metrics"]:
+            if not np.array_equal(value, full[key][:n]):
+                raise ValueError(
+                    f"simulate(): {key} in {scenario} changes with scenario['report']. It may only decide whether metrics "
+                    "are computed; draw all random numbers and simulate every life in the same way without it"
+                )
 
 
 def probability(out):
@@ -408,12 +426,12 @@ def calibrate(engine, seed, hold, asked):
 
     def batch(k, held, others):
         p = {**engine.parameters([*seed, 21, k], CHUNK), **{name: np.full(CHUNK, v) for name, v in held.items()}}
-        out = engine.simulate([*seed, 21, k], p, real, paths=True)
+        out = engine.simulate([*seed, 21, k], p, real, paths=True, report=True)
         weight = alike(engine, facts, now, out)
         close = np.flatnonzero(weight > 1e-4)
         if not len(close):
             return None
-        outs = {s: engine.simulate([*seed, 21, k], p, s, paths=True) for s in others if s != real}
+        outs = {s: engine.simulate([*seed, 21, k], p, s, paths=True, report=True) for s in others if s != real}
         if real in others:
             outs[real] = out
         return (
@@ -566,7 +584,9 @@ def run(job, base):
     seed, n = [job["seed"]], job["n"]
     primary = job["primary"]
     p = engine.parameters(seed, n)
-    outs = {s: engine.simulate(seed, p, s, paths=True) for s in job["scenarios"]}
+    outs = {s: engine.simulate(seed, p, s, paths=True, report=True) for s in job["scenarios"]}
+    for s, out in outs.items():
+        same_without_report(engine, seed, p, s, out)
     # Everything below the main runs is independent, so it is listed first and then shared between processes.
     personal = [s["name"] for s in engine.params if s["kind"] == "personal" and np.ptp(p[s["name"]]) > 0]
     asked = {s["name"]: s["ask"] for s in engine.params if s.get("ask")}  # name -> where one answer ends and the next starts
