@@ -10,49 +10,83 @@ the numbers. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
 
 Current status and next steps are in [PROGRESS.md](PROGRESS.md).
 
-## Run
+## Requirements
+
+- **[Claude Code](https://code.claude.com/docs), installed and logged in.** The engine is built and tested with Claude: it
+  calls your `claude` command and uses the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk) for research.
+  Runs count against your Claude plan.
+- **[uv](https://docs.astral.sh/uv/) and git.** uv installs the Python libraries at the versions in `uv.lock`, in a
+  local `.venv`. It needs Python 3.11 or newer and by default downloads one if you have none.
+- **macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`).** Code written by the model
+  runs in a sandbox. Only macOS has been used so far. Windows is not supported.
+
+## Setup
 
 ```bash
-uv sync --extra anthropic
+git clone https://github.com/odedyohanan/regret-agent.git
 ```
 
 ```bash
-uv run regret-engine run "What if I had quit my job in 2019 and opened my own cafe? Would my life be better?"
+cd regret-agent
 ```
-
-In a terminal the engine first asks what a better life means to you, then for the facts that matter most. Skip anything
-you like: it is treated as unknown and shown as such. `--no-interactive` turns the questions off; `--context "..."` and
-`--input name=value` give facts directly.
-
-| `--provider` | Needs |
-|---|---|
-| `anthropic` (default) | `ant auth login`, or `ANTHROPIC_API_KEY` |
-| `openai` | `--model`, and `OPENAI_BASE_URL` / `OPENAI_API_KEY` for any compatible server |
-| `claude-cli` | a logged-in `claude` command |
-| `bridge` | `--bridge-dir`; prompts and answers are exchanged as files, so any agent or person can be the model |
-
-### Who does the research
-
-The engine asks Claude to write research questions for your hypothesis and gives each one to its own agent. `--researcher`
-picks the kind of agent:
-
-| `--researcher` | What it is | Search |
-|---|---|---|
-| `agent-sdk` | One [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk) session per question | Claude's web search |
-| `loop` | A small built-in loop that works with any provider | Wikipedia and academic papers, plus the web if `BRAVE_API_KEY` is set |
-
-The default, `auto`, uses `agent-sdk` with `--provider claude-cli` and `loop` otherwise. To run everything on a logged-in
-`claude`, with no API key:
 
 ```bash
 uv sync --extra agent-sdk
 ```
 
+## Run
+
+From a terminal:
+
 ```bash
-uv run regret-engine run "..." --provider claude-cli
+uv run regret-engine run "What if I had quit my job in 2019 and opened my own cafe? Would my life be better?" --provider claude-cli
 ```
 
-`--agent-turns` limits each session and `--agent-model` changes its model (Claude Sonnet by default). Both kinds of agent face the same evidence
+The engine first asks what a better life means to you, then for the facts that matter most. Skip anything you like: it is
+treated as unknown and shown as such. `--no-interactive` turns the questions off; `--context "..."` and
+`--input name=value` give facts directly.
+
+Or from inside Claude Code: open the repository there and ask, for example:
+
+```text
+Run the regret engine with --provider claude-cli, in the background, on: "What if I had moved to Berlin in 2020?"
+About me: ...
+```
+
+There is no interview this way, so put what matters about you in the request; Claude can pass it on with `--context`. For
+the interview, use a terminal.
+
+## Limits
+
+- **Time and usage.** Recorded full runs took 34 to 41 minutes and 0.76 to 1.76 million tokens (cache reads not counted).
+  The default cap is 2 million tokens (`--tokens`).
+- **Results are rough.** The 90% ranges are often wide, and some runs end with "insufficient evidence". Many parameters
+  are assumptions, and the checks cover numbers, not whether they mean what the model takes them to mean. See
+  [docs/EVALUATION.md](docs/EVALUATION.md).
+- **Not advice.** Do not base financial, career or other major decisions on a result.
+- **Privacy.** What you say about yourself is sent to the model and saved in the run's folder.
+
+## Providers
+
+| `--provider` | Needs | Tried |
+|---|---|---|
+| `claude-cli` | a logged-in `claude` command | Yes |
+| `bridge` | `--bridge-dir`; prompts and answers are exchanged as files, so any agent or person can be the model | Yes |
+| `anthropic` (the default if you give none) | `uv sync --extra anthropic`, then `ant auth login` or `ANTHROPIC_API_KEY` | No real call yet |
+| `openai` | `--model`, and `OPENAI_BASE_URL` / `OPENAI_API_KEY` for any compatible server | No real call yet |
+
+### Who does the research
+
+The engine asks the model to write research questions for your hypothesis and gives each one to its own agent.
+`--researcher` picks the kind of agent:
+
+| `--researcher` | What it is | Search |
+|---|---|---|
+| `agent-sdk` | One Claude Agent SDK session per question | Claude's web search |
+| `loop` | A small built-in loop that works with any provider | Wikipedia and academic papers, plus the web if `BRAVE_API_KEY` is set (untested) |
+
+The default, `auto`, uses `agent-sdk` with `--provider claude-cli` and `loop` otherwise. `--agent-turns` limits each
+session and `--agent-model` changes its model (Claude Sonnet by default). Both kinds of agent face the same evidence
 checks.
 
 Budgets (`--tokens`, `--max-tasks`, `--research-steps`, `--simulations`, `--seed` and others) are listed by

@@ -34,7 +34,7 @@ from .sandbox import CodeRejected, SandboxError
 from .schemas import Extract, Fetch, Finish, Grep, Links
 from .web import FetchError
 
-DEFAULT_MODEL = "claude-sonnet-5-6"  # false claims are caught by the engine, whichever model makes them
+DEFAULT_MODEL = "claude-sonnet-5-5"  # false claims are caught by the engine, whichever model makes them
 # Single numbers are reported only in finish, so a session cut off without warning loses them. Room is kept to wrap up.
 WRAP_UP_AT = 0.8  # fraction of the session's allowance after which only finish is allowed
 STOP_AT = 1.25  # fraction at which the session is cut off, leaving room for finish and one correction

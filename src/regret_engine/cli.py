@@ -190,7 +190,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--researcher", choices=["auto", "loop", "agent-sdk"], default="auto",
                      help="who does the research: the built-in loop (any provider) or Claude Agent SDK sessions; "
                           "auto picks agent-sdk with the claude-cli provider")  # fmt: skip
-    run.add_argument("--agent-model", help="Claude model for agent-sdk research (default: claude-sonnet-5-6)")
+    run.add_argument("--agent-model", help="Claude model for agent-sdk research (default: claude-sonnet-5-5)")
     limits = run.add_argument_group("budgets")
     for name, spec in Budget.model_fields.items():
         if name != "unsafe":

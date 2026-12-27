@@ -93,6 +93,7 @@ uv run regret-engine run "What if ..." --provider claude-cli
 
 ## Not verified
 
+- The README's clone-and-setup steps on a fresh machine, asking Claude Code to run the engine, and Linux.
 - The plain wording for the page (`title`, `told`, `untold`, `outcome_told`): no live framing has filled it in yet. Tried
   only with wording written by hand. Nobody from the intended audience has tried the page.
 - Answering the deciding questions in the terminal during a live run: tests only. `rerun --answer` was used on real data.

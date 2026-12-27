@@ -48,7 +48,7 @@ class AnthropicProvider:
     def __init__(self, model: str | None = None):
         import anthropic
 
-        self.model = model or "claude-opus-5-6"
+        self.model = model or "claude-opus-5-5"
         self.name = f"anthropic:{self.model}"
         self.client = anthropic.Anthropic()
 
@@ -101,7 +101,7 @@ class ClaudeCLIProvider:
     """Uses an existing `claude` login. Tools are disabled, so it is a plain completion."""
 
     def __init__(self, model: str | None = None):
-        self.model = model or "claude-opus-5-6"
+        self.model = model or "claude-opus-5-5"
         self.name = f"claude-cli:{self.model}"
 
     def generate(self, system: str, prompt: str) -> Reply:
