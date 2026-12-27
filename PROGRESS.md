@@ -2,7 +2,7 @@
 
 Where the project stands. Read this first when resuming, and update it before stopping (rules in [AGENTS.md](AGENTS.md)).
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 ## Goal
 
@@ -44,6 +44,17 @@ the heavier `cafe-or-job-3`, Numba takes 9.8 s instead of 22.5 s. The engine use
 What it did lead to: models are now told in `scenario["report"]` whether the report needs their metrics, and may skip
 costly ones otherwise; `runner.py` rejects a model whose lives change with it. A copy of the `cafe-or-job-3` model that
 uses the flag runs in about half the time with an identical result.
+
+Two more speedups were checked on the saved models, on the branch `gpu-check`, and neither was added:
+
+- A faster `np.interp` and `np.searchsorted` for evenly spaced tables makes the `moscow-mortgage` model 1.5 times as fast
+  (0.55 s instead of 0.83 s for 20,000 lives in both scenarios), with the same outcome for every life. Lookups take at
+  most 1% of the time in the other five models, so they would gain nothing.
+- Translating a generated model into a GPU program by recording its arithmetic looks possible, but is not worth it yet.
+  Written out step by step, a life takes 650 to 55,000 operations. Test programs of that length took 3 s to build at
+  20,000 steps and 16 s at 55,000, so loops would have to be kept as loops. Five of the six models also use totals over
+  all lives; in `cafe-or-job` and `japanese-n2-agent-sdk` the outcome depends on them. No translator was written.
+  Asking the LLM for a function per time step would be simpler to translate, but changes what a model may look like.
 
 ## Next
 
@@ -87,3 +98,4 @@ uv run regret-engine run "What if ..." --provider claude-cli
   stay on the author's disk and are ignored by git. Not pushed.
 - 2026-12-26: Compared Python, JAX and Rust versions of the mortgage model on the CPU and the Mac GPU, in `benchmarks/gpu`,
   and tried Numba on the cafe model. Added `scenario["report"]`, so that models can skip unused metrics.
+- 2026-12-27: Checked a faster table lookup and automatic GPU translation on six saved models. Neither was added.
