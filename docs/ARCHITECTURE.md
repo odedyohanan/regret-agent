@@ -45,6 +45,12 @@ Life number *i* has the same traits and the same stream of random draws in every
 side. Which luck the paths share is the model's assumption, not something data can show. The model prompt asks for luck
 that would find the person anywhere to be shared, and for the rest to have draws of its own.
 
+`lives.html` is written for someone who knows no statistics. It starts with one typical life; more are added one, ten or
+all at a time, and the pile of endings grows beside them. The wording comes from the framing step (`title`, `told`, `untold`,
+`outcome_told`); experiments without it fall back to names. All numbers come from the engine or from counting saved lives:
+one answer about the person uses the engine's figure and range, several together are counted among the 5,000 saved lives,
+given in tenths without a range. Below 40 effective matches the least influential answer is left out, and the page says which. Without a verdict the page gives no probability.
+
 The timeline may run past today. Then the later part is a projection, marked "now" in the plots.
 
 ## Research agents

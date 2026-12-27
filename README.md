@@ -2,8 +2,8 @@
 
 Simulates the lives you might have had, or might still have. Ask about any fork: one country or another, one university
 or another, a business or a job. The engine interviews you, decides what needs to be known, sends research agents to find
-it, writes a simulation for that specific question and runs it thousands of times. You get the probability of what you
-have in mind, and a plot where every line is one possible life.
+it, writes a simulation for that specific question and runs it thousands of times. You get a page where possible lives
+unfold one by one, and the probability of what you have in mind.
 
 The LLM never states a probability. It plans the research and writes the program; a sandboxed Monte Carlo run produces
 the numbers. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and what it borrows from the literature.
@@ -103,7 +103,7 @@ Rebuild a report from saved artifacts with `regret-engine report <folder>`. Resu
 | File | Content |
 |---|---|
 | `report.md`, `figures/` | Final report |
-| `lives.html` | Page to explore the simulated lives one by one; opens in any browser, works offline |
+| `lives.html` | Start here: watch simulated lives unfold one at a time and pile up; opens in any browser, works offline |
 | `hypothesis.json` | Formalised hypothesis |
 | `research_plan.json` | Generated research questions |
 | `evidence.json` | Evidence registry: sources, hashes, quotes, rejected claims |

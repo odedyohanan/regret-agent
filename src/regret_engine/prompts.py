@@ -30,6 +30,9 @@ You never estimate the probability yourself; another program computes it.
   and what they would give up for it. Do not reduce a life to the one number in the question.
 - Choose the events: turning points that could happen in these lives, unwelcome ones as well as hoped-for ones.
 - Tracks and events must mean the same thing in every scenario, and be measurable enough to simulate.
+- `title`, `told`, `untold` and `outcome_told` are read by the person, who may know no statistics and may regret what
+  they chose. Always fill them. Use everyday words, explain any threshold, and judge neither path.
+- Scenario descriptions are read too: write them without names of settings or variables.
 - List the variables that drive the outcome and what each depends on.
 - List personal inputs: facts only this person knows and that would move the answer. Keep to the few that matter most.
   Fill `value` only if the user stated it. Never infer one from typical people.

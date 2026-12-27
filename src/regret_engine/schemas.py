@@ -43,6 +43,7 @@ class PersonalInput(Strict):
 
 class Scenario(Strict):
     name: Identifier
+    title: str | None = Field(None, description="This path as a short heading for the person, in plain words")
     description: str
     role: Literal["counterfactual", "comparison"]
     settings: dict[Identifier, float] = Field(
@@ -81,6 +82,7 @@ class Track(Strict):
     """One side of a life, followed over time in every scenario."""
 
     name: Identifier
+    title: str | None = Field(None, description="One to three plain words for the person")
     description: str
     unit: str
 
@@ -90,6 +92,12 @@ class LifeEvent(Strict):
 
     name: Identifier
     description: str = Field(description="Precise enough to say when it happened")
+    told: str | None = Field(
+        None, description="The event as one short sentence to the person: 'You ...', present tense, no date"
+    )
+    untold: str | None = Field(
+        None, description="The same for a life in which it never happens, true on every path: 'You never ...'"
+    )
 
 
 class Fact(Strict):
@@ -107,6 +115,9 @@ class Fact(Strict):
 class Hypothesis(Strict):
     question: str
     outcome: str = Field(description="Precise, measurable, yes/no at the as-of date")
+    outcome_told: str | None = Field(
+        None, description="The outcome in plain words to the person, to follow 'In 30 of 100 simulated lives, '"
+    )
     success_criterion: str = Field(description="The exact comparison that decides yes or no")
     population_condition: str | None = Field(
         None, description="Event the probability is conditional on, if the question presupposes one"

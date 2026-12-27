@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
 
-from .schemas import Hypothesis, SimulationResult
+from .runner import CHUNK
+from .schemas import Hypothesis, SimulationResult, Verdict
 
 SHOWN = 150  # paths per scenario in the plots; the quantiles use every simulated life
+DRAWN = 500  # paths per scenario in lives.html
 
 
 def _year(value: float) -> str:
@@ -94,61 +97,109 @@ def typical_lives(hypothesis: Hypothesis, lives) -> list[tuple[str, int]]:
     return [(name, int(order[int(q * (len(order) - 1))])) for name, q in (("low", 0.1), ("middle", 0.5), ("high", 0.9))]
 
 
-def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult, lives, headline: str,
-                   colours: list[str], asked: dict) -> None:  # fmt: skip
-    """A single self-contained page: every line is a life, and picking one shows that person on every path."""
+def _label(name: str) -> str:
+    text = name.replace("_", " ")
+    return text[0].upper() + text[1:]
+
+
+def _plain(text: str, hypothesis: Hypothesis) -> str:
+    """Text for the person: no variable names, and no sentences about how the scenarios are coded."""
+    settings = {k for s in hypothesis.scenarios for k in s.settings if "_" in k}
+    kept = " ".join(x for x in re.split(r"(?<=[.!?])\s+", text) if not settings & set(re.findall(r"\w+", x)))
+    for x in (*hypothesis.tracks, *hypothesis.events, *hypothesis.scenarios):
+        if "_" in x.name:
+            kept = re.sub(rf"\b{x.name}\b", x.name.replace("_", " "), kept)
+    return kept
+
+
+def _everyone(hypothesis: Hypothesis, samples, asked: list[str], worth: float) -> dict:
+    """Outcome and answers of every saved life, one digit each, so the page can combine answers."""
+    name = hypothesis.counterfactual.name
+    kept = samples[f"{name}__condition"].astype(bool)
+
+    def digits(values) -> str:
+        return "".join(str(int(v)) for v in values[kept])
+
+    return {"hit": digits(samples[f"{name}__outcome"]), "of": [digits(samples[f"answer__{a}"]) for a in asked], "worth": worth}
+
+
+def write_explorer(root: Path, hypothesis: Hypothesis, result: SimulationResult, samples, verdict: Verdict,
+                   asked: dict, synthetic: bool) -> None:  # fmt: skip
+    """A single self-contained page: lives unfold one at a time and pile up, each person shown on every path."""
+    h, lives = hypothesis, load_lives(samples, hypothesis)
 
     def short(x) -> float | None:
-        return float(f"{x:.5g}") if np.isfinite(x) else None
+        return float(f"{x:.3g}") if np.isfinite(x) else None
 
+    def date(x) -> float | None:
+        return round(float(x), 2) if np.isfinite(x) else None
+
+    def sentence(text: str | None) -> str | None:
+        return text.strip().rstrip(".") if text else None
+
+    # Without a verdict there is no probability to show, not even for one answer.
+    answerable = verdict.status != "insufficient_evidence"
+    spread = result.probability_interval_all
+    order = {t.name: k for k, t in enumerate(h.tracks)}
+    worth = min(1.0, result.calibration.effective / CHUNK) if result.calibrated else 1.0
     data = {
-        "question": hypothesis.question,
-        "headline": headline,
-        "outcome": hypothesis.outcome,
+        "question": h.question,
+        "outcome": _plain(h.outcome, h),
+        "told": sentence(h.outcome_told),
+        "condition": h.population_condition,
+        "synthetic": synthetic,
+        "chance": [result.scenarios[result.primary].probability, spread.low, spread.high] if answerable else None,
+        "close": verdict.close_call is not None,
         "times": [round(t, 3) for t in result.timeline],
-        "now": hypothesis.as_of_year,
-        "tracks": [t.model_dump() for t in hypothesis.tracks],
-        "events": [e.model_dump() for e in hypothesis.events],
-        "primary": hypothesis.counterfactual.name.replace("_", " "),
+        "now": h.as_of_year,
+        "tracks": [
+            {"title": t.title or _label(t.name), "description": _plain(t.description, h), "unit": t.unit} for t in h.tracks
+        ],
+        "events": [
+            {
+                "told": sentence(e.told) or _label(e.name),
+                "untold": sentence(e.untold),
+                "description": _plain(e.description, h),
+            }
+            for e in h.events
+        ],
+        "primary": next(k for k, s in enumerate(h.scenarios) if s.name == result.primary),
+        "real": next(s.title or _label(s.name) for s in h.scenarios if s.name == result.calibration.scenario)
+        if result.calibrated else None,
         "questions": [
             {
                 "question": asked[a.parameter].question,
                 "answers": [c.answer for c in asked[a.parameter].choices],
                 "chance": [
-                    [c.probability, c.interval.low, c.interval.high] if c.interval and c.probability is not None else None
+                    [c.probability, c.interval.low, c.interval.high]
+                    if answerable and c.interval and c.probability is not None else None
                     for c in a.choices
                 ],
-                "of": [int(x) for x in lives["answers"][a.parameter][:SHOWN]],
+                "of": [int(x) for x in lives["answers"][a.parameter][:DRAWN]],
             }
             for a in result.answers
         ],
+        "all": _everyone(h, samples, [a.parameter for a in result.answers], worth) if answerable and result.answers else None,
         "scenarios": [
             {
-                "name": s.name.replace("_", " "),
-                "description": s.description,
-                "colour": colours[k],
+                "title": s.title or _label(s.name),
+                "description": _plain(s.description, h),
                 "real": [
-                    [f.name, f.time, f.value] for f in result.calibration.facts if f.value is not None
+                    [order[f.name], f.time, f.value] for f in result.calibration.facts if f.value is not None
                 ] if result.calibrated and s.name == result.calibration.scenario else [],
-                "quantiles": {
-                    t: {e: [short(x) for x in q[e]] for e in ("q05", "q50", "q95")}
-                    for t, q in result.scenarios[s.name].tracks.items()
-                },
-                "chance": {
-                    e: [v.probability, v.interval.low, v.interval.high]
-                    for e, v in result.scenarios[s.name].events.items()
-                },
-                "paths": {
-                    t.name: [[short(x) for x in row] for row in lives[s.name][f"track:{t.name}"][:SHOWN]]
-                    for t in hypothesis.tracks
-                },
-                "when": {
-                    e.name: [short(x) for x in lives[s.name][f"event:{e.name}"][:SHOWN]] for e in hypothesis.events
-                },
-                "hit": [bool(x) for x in lives[s.name]["outcome"][:SHOWN]],
+                "chance": [
+                    [v.probability, v.interval.low, v.interval.high]
+                    for v in (result.scenarios[s.name].events[e.name] for e in h.events)
+                ],
+                "paths": [
+                    [[short(x) for x in row] for row in lives[s.name][f"track:{t.name}"][:DRAWN]] for t in h.tracks
+                ],
+                "when": [[date(x) for x in lives[s.name][f"event:{e.name}"][:DRAWN]] for e in h.events],
+                "hit": [int(x) for x in lives[s.name]["outcome"][:DRAWN]],
             }
-            for k, s in enumerate(hypothesis.scenarios)
+            for s in h.scenarios
         ],
-    }
+    }  # fmt: skip
     page = (Path(__file__).parent / "lives.html").read_text()
-    (root / "lives.html").write_text(page.replace("/*DATA*/null", json.dumps(data).replace("<", "\\u003c")))
+    text = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+    (root / "lives.html").write_text(page.replace("/*DATA*/null", text))

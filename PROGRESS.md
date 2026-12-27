@@ -27,6 +27,11 @@ not good enough. The LLM never states a probability. Mortgage and cities were on
 
 ## Now
 
+`lives.html` was rebuilt on the branch `lives-page` after a review from the view of a reader without statistics: one life
+unfolds, more pile up beside a chart of endings (inspired by https://www.youtube.com/watch?v=4XuoO_lw-u0), a plain answer
+comes first, and several answers give one combined result. The four cafe pages and reports were rebuilt with
+`regret-engine report`. They have no plain wording, because their framing predates it; new runs ask the model for it.
+
 `experiments/cafe-or-job-3` (invented person) reuses the evidence of `cafe-or-job-2` and gives a conditional estimate:
 54% overall, 29% to 83% by the answer to one question. `experiments/cafe-or-job-real-life` adds invented facts about the
 path really lived: 60%, with hardly a narrower range. Details in `docs/EVALUATION.md`. Nothing is in progress.
@@ -67,6 +72,8 @@ uv run regret-engine run "What if ..." --provider claude-cli
 
 ## Not verified
 
+- The plain wording for the page (`title`, `told`, `untold`, `outcome_told`): no live framing has filled it in yet. Tried
+  only with wording written by hand. Nobody from the intended audience has tried the page.
 - Answering the deciding questions in the terminal during a live run: tests only. `rerun --answer` was used on real data.
 - Facts found by the interview and framing prompts in a live run, and the terminal questions about the real path: tests
   with scripted replies only. `--fact` was used on the real cafe model.
@@ -103,3 +110,4 @@ uv run regret-engine run "What if ..." --provider claude-cli
   nothing. Sandboxed processes now share one limit of three and run at low priority, and the number check reads each
   distinct number once: 4.8 s of CPU instead of 17.2 s over the documents of `cafe-or-job-2`, with identical results.
 - 2026-12-27: Checked a faster table lookup and automatic GPU translation on six saved models. Neither was added.
+- 2026-12-27: Reviewed `lives.html` as a reader without statistics and rebuilt it around single lives that unfold and pile up.

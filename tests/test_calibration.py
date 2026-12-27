@@ -145,7 +145,7 @@ def test_facts_reach_the_simulation_but_no_model_prompt(tmp_path, store, budget)
     report = (root / "report.md").read_text()
     assert "Checked against your real life" in report and "People like you" in report
     page = json.loads(re.search(r"const D = (.*);\n", (root / "lives.html").read_text())[1])
-    assert page["scenarios"][1]["real"] == [["level", 2023.5, 1.23456]] and page["scenarios"][0]["real"] == []
+    assert page["real"] == "Actual" and page["scenarios"][1]["real"] == [[0, 2023.5, 1.23456]] and page["scenarios"][0]["real"] == []
     assert main(["report", str(root)]) == 0 and (root / "report.md").read_text() == report
     assert main(["rerun", str(root)]) == 0  # identical, calibration included
 

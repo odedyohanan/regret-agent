@@ -5,152 +5,299 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Simulated lives</title>
 <style>
-:root{--bg:#fff;--ink:#191919;--muted:#666;--grid:#e7e7e7;--panel:#f7f7f5}
-@media(prefers-color-scheme:dark){:root{--bg:#1a1a19;--ink:#f1f1ee;--muted:#a5a5a0;--grid:#353533;--panel:#242422}}
+:root{color-scheme:light;--bg:#fff;--ink:#191919;--muted:#666;--grid:#e7e7e7;--panel:#f7f7f5;--c0:#257de0;--c1:#f47230;--c2:#00b894;--c3:#f2a600}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#191919;--ink:#efefef;--muted:#a5a5a0;--grid:#353533;--panel:#242422;--c0:#338ced;--c1:#e76624;--c2:#00a888;--c3:#d28e05}}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:1240px;padding:24px 20px 48px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
-h1{font-size:22px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
-p{margin:0 0 12px;max-width:80ch}.muted{color:var(--muted);font-size:13px}
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0 8px}
-button{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--grid);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
-button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-select{font:inherit;font-size:14px;padding:6px 8px;max-width:100%;border:1px solid var(--grid);border-radius:6px;background:var(--panel);color:var(--ink)}
-.ask{margin:10px 0}.ask label{display:block;margin-bottom:4px}
-button:focus-visible,select:focus-visible{outline:2px solid #257de0;outline-offset:2px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:20px}
-h2{font-size:15px;margin:0}.key{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
-svg{display:block;width:100%;height:auto;touch-action:pan-y;cursor:pointer}
-svg text{fill:var(--muted);font-size:11px}
-.life{background:var(--panel);border-radius:8px;padding:12px 14px;min-height:150px;font-size:14px}
-.life ul{margin:6px 0;padding-left:18px}
+body{margin:0 auto;max-width:1080px;padding:28px 20px 56px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{font-size:17px;font-weight:500;line-height:1.4;margin:0 0 14px;max-width:70ch;color:var(--muted);text-wrap:balance}
+h2{font-size:20px;line-height:1.3;margin:0 0 4px}h3{font-size:16px;margin:0}
+p{margin:0 0 8px;max-width:68ch}.muted{color:var(--muted);font-size:14px}
+#lead{font-size:30px;font-weight:700;line-height:1.2;margin:0 0 8px;text-wrap:balance}#said{font-size:18px}
+.note{border-left:3px solid var(--grid);padding-left:12px}
+section{margin-top:28px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button,select{font:inherit;font-size:15px;min-height:40px;padding:7px 14px;border:1px solid var(--grid);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer;text-align:left}
+button:hover,select:hover{border-color:var(--muted)}
+button.main,button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}select{max-width:100%}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--c0);outline-offset:2px}
+.key{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px}
+.legend{font-size:15px}.legend>div{min-height:1.5em}.legend b{font-weight:600;margin-right:10px}.legend .now{color:var(--muted)}
+#chart{position:relative;width:100%;margin-top:6px;cursor:pointer}#chart canvas,#chart svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{fill:var(--muted);font-size:12px;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:14px;margin-top:12px}
+.card{background:var(--panel);border-radius:10px;padding:14px 16px}
+.card ol{list-style:none;margin:10px 0 0;padding:0}.card li{margin:0 0 7px;display:grid;grid-template-columns:6.2em 1fr;gap:10px}
+.card li span:first-child{color:var(--muted)}.wait{opacity:0}.card li{transition:opacity .4s}
+fieldset{border:0;margin:0;padding:0;min-width:0}legend{padding:0;margin-bottom:8px;font-weight:500}
+.answers{display:flex;flex-direction:column;gap:6px}
+#mine{margin-top:16px}#mine strong{font-size:20px}
 .scroll{overflow-x:auto}
-table{border-collapse:collapse;font-size:14px;margin-top:8px}
-th,td{text-align:left;padding:6px 18px 6px 0;border-bottom:1px solid var(--grid);vertical-align:top;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;font-size:15px;margin-top:12px}
+th,td{text-align:left;padding:7px 22px 7px 0;border-bottom:1px solid var(--grid);vertical-align:top;font-variant-numeric:tabular-nums}
+th{font-weight:600}td .muted,th .muted{font-weight:400}
+details{border-top:1px solid var(--grid);padding:12px 0}summary{cursor:pointer;font-weight:600}
+details p{margin-top:8px}
+@media(max-width:600px){body{padding:18px 14px 48px}h1{font-size:15px;margin-bottom:8px}#lead{font-size:25px}#said{font-size:17px}section{margin-top:18px}#tracks{flex-wrap:nowrap;overflow-x:auto}#tracks button{flex:none}#find button{padding:7px 11px}}
 </style>
 </head>
 <body>
+<p class="note" id="synthetic" hidden>Made-up test data. Nothing on this page is evidence.</p>
 <h1 id="q"></h1>
-<p id="headline"></p>
-<p class="muted">Each thin line is one simulated life. The thick line is the median, and the dashed lines hold 90% of all
-lives. Move over the lines and click one: the same person is then shown on every path, with different luck.<span id="real"></span></p>
-<div id="ask"></div>
+<div id="lead"></div>
+<p id="said"></p>
+<p class="muted" id="range"></p>
+<section id="stage">
+<h2 id="which"></h2>
+<p class="muted">The same person on every path. Only the choice and some of the luck differ.<span id="real"></span></p>
 <div class="bar" id="tracks"></div>
-<div class="bar"><button id="random">Pick a random life</button><button id="clear">Show all</button>
-<span class="muted" id="which" aria-live="polite"></span></div>
-<div class="grid" id="panels"></div>
-<h2 style="margin-top:28px">How often each turning point happens</h2>
-<div class="scroll"><table id="events"></table></div>
-<p class="muted">Share of simulated lives, with the 90% range over what is not known. These come from a model, not from
-observing you.</p>
+<div class="legend" id="legend"></div>
+<div id="chart"><canvas></canvas><svg role="img"></svg></div>
+<div class="bar"><button class="main" id="more">Show me another life</button><button id="ten">+10 lives</button><button id="all">All lives</button><button id="reset">Start over</button></div>
+<div class="bar" id="find"></div>
+<p class="muted" id="pile" aria-live="polite"></p>
+<div class="cards" id="cards"></div>
+<div class="scroll"><table id="ends"></table></div>
+</section>
+<section id="ask" hidden>
+<h2>Which of these people is most like you?</h2>
+<p class="muted">Only you know this. Answer what you can, and tap an answer again to take it back.</p>
+<div class="cards" id="questions"></div>
+<div class="card" id="mine" hidden><div aria-live="polite"><strong></strong><p></p></div><button class="main">Show me one of these lives</button></div>
+</section>
+<section>
+<details><summary>How often does each turning point happen?</summary><div class="scroll"><table id="events"></table></div>
+<p class="muted">Out of 100 simulated lives, whatever you answered above. The numbers in brackets show how far this could shift
+because of what is not known.</p></details>
+<details><summary>How much should I trust this?</summary><div id="trust"></div></details>
+</section>
 <script>
 const D = /*DATA*/null;
-const W = 560, H = 300, L = 58, R = 12, T = 12, B = 26, NS = "http://www.w3.org/2000/svg";
-let track = D.tracks[0].name, picked = null, hover = null;
-const said = D.questions.map(() => null), fits = i => D.questions.every((q, k) => said[k] === null || q.of[i] === said[k]);
-const fitting = () => D.scenarios[0].hit.map((_, i) => i).filter(fits);
-const $ = id => document.getElementById(id);
-const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
+const NS = "http://www.w3.org/2000/svg", S = D.scenarios, N = S[0].hit.length, P = S[D.primary], $ = id => document.getElementById(id);
+const t0 = D.times[0], t1 = D.times.at(-1), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const TIME = 5000, ENOUGH = 40;  // milliseconds a life takes to unfold; people needed before a combination gets a number
+const said = D.questions.map(() => null);
+let track = 0, seen = [], life = 0, why = "", at = 1, frame = 0, box;
+
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const svg = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
-const nice = v => (v = v || 0, Math.abs(v) >= 1e5 ? v.toLocaleString("en", {notation: "compact", maximumFractionDigits: 1}) : v.toLocaleString("en", {maximumFractionDigits: Math.abs(v) < 10 ? 2 : 0}));
-const label = s => s.replaceAll("_", " ");
-const pct = v => v > 0 && v < .01 ? "<1%" : Math.round(100 * v) + "%";
-$("q").textContent = D.question; $("headline").textContent = D.headline;
-if (D.scenarios.some(s => s.real.length)) $("real").textContent = " Rings mark what really happened to you; only people whose simulated life went like that are shown.";
+const dot = k => { const e = el("span", "", "key"); e.style.background = `var(--c${k})`; return e; };
+const nice = v => { const a = Math.abs(v); return a < 1 && a > 0 ? String(+v.toPrecision(1)) : (+v.toPrecision(a < 10 ? 2 : 3)).toLocaleString("en"); };
+const tick = v => Math.abs(v) >= 1e4 ? v.toLocaleString("en", {notation: "compact"}) : (+v.toPrecision(6)).toLocaleString("en", {useGrouping: Math.abs(v) >= 1e4});
+const of100 = p => p > 0 && p < .005 ? "fewer than 1" : p < 1 && p >= .995 ? "more than 99" : String(Math.round(100 * p));
+const when = t => { const y = Math.floor(t + 1e-6), part = t - y; return (part < 1 / 3 ? "early " : part < 2 / 3 ? "mid-" : "late ") + y; };
+const big = s => s[0].toUpperCase() + s.slice(1);
+const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const fits = i => D.questions.every((q, k) => said[k] === null || q.of[i] === said[k]);
+let pool = [...Array(N).keys()];
 
-function range() {
-  const all = D.scenarios.flatMap(s => [...s.paths[track].flat(), ...s.real.filter(r => r[0] === track).map(r => r[2])]).sort((a, b) => a - b);
+// --- the answer in words ----------------------------------------------------
+function lead(p, lo, hi) {
+  if (lo > .5) return "Probably yes."; if (hi < .5) return "Probably no.";
+  return p > .6 ? "More yes than no, but far from certain." : p < .4 ? "More no than yes, but far from certain." : "It could go either way.";
+}
+const sentence = (amount, who) => D.told ? `In ${amount} simulated lives${who}, ${D.told}.` : `In ${amount} simulated lives${who}${who && ","} on the path “${P.title}”, the answer to your question is yes.`;
+$("synthetic").hidden = !D.synthetic; $("q").textContent = D.question;
+if (D.chance) {
+  const [p, lo, hi] = D.chance; $("lead").textContent = lead(p, lo, hi);
+  $("said").textContent = sentence(of100(p) + " of 100", D.real ? " of people like you" : "");
+  $("range").textContent = `It could be as few as ${of100(lo)} or as many as ${of100(hi)}, depending on things nobody has told the simulation${D.questions.length ? ". Some of them only you know, and you can answer them below" : ""}.`
+    + (D.close ? " Close call: the evidence is only just good enough for a number, so treat it as a rough one." : "");
+} else {
+  $("lead").textContent = "No honest number this time.";
+  $("said").textContent = "Too little is known to say how likely a yes is. You can still look around: these lives show what could happen, not how likely it is.";
+  if (D.close) $("range").textContent = "Close call: with slightly better evidence there would have been a number.";
+}
+if (D.real) $("real").textContent = ` Everyone here had a life like yours on the path “${D.real}”. Rings mark what you said really happened.`;
+{
+  const t = $("trust"), add = s => t.append(el("p", s));
+  if (!D.told) add(`A yes means: ${D.outcome}`);
+  if (D.condition) add(`Only these lives are counted: ${D.condition}`);
+  add("These lives are simulated. They show what could happen, not what would have. An AI did the research and wrote the program, but the chances come from running it thousands of times, not from the AI’s opinion.");
+  add("If a choice is behind you, remember that these lives use facts nobody had when it was made.");
+  const p = el("p", "Every source, assumption and weak spot is in "), a = el("a", "the full report"); a.href = "report.md"; p.append(a, "."); t.append(p);
+}
+
+// --- the chart --------------------------------------------------------------
+const paths = (s, i) => s.paths[track][i];
+function setup() {
+  const width = $("chart").clientWidth, height = Math.round(Math.min(400, Math.max(270, width * .45)));
+  $("chart").style.height = height + "px";
+  const all = S.flatMap(s => [...s.paths[track].flat(), ...s.real.filter(r => r[0] === track).map(r => r[2])]).sort((a, b) => a - b);
   let lo = all[Math.floor(.005 * (all.length - 1))], hi = all[Math.ceil(.995 * (all.length - 1))];
-  const pad = .05 * ((hi - lo) || 1); return [lo - pad, hi + pad];
+  const pad = .05 * ((hi - lo) || 1); lo -= pad; hi += pad;
+  const side = Math.max(76, width * .2), L = 46, R = width - side - 14, T = 22, B = height - 26;
+  box = {width, height, lo, hi, L, R, T, B, side, X: t => L + (t - t0) / (t1 - t0) * (R - L), Y: v => T + (hi - v) / (hi - lo) * (B - T)};
 }
-const t0 = D.times[0], t1 = D.times.at(-1), X = t => L + (t - t0) / (t1 - t0) * (W - L - R);
-let Y;
-const line = v => v.map((y, i) => (i ? "L" : "M") + X(D.times[i]).toFixed(1) + " " + Y(y).toFixed(1)).join("");
-
+const clamp = y => Math.max(box.T, Math.min(box.B, y));
+/** The part of a life lived up to time t, as points on the chart. */
+function points(v, t) {
+  const out = [];
+  for (let j = 0; j < v.length && D.times[j] <= t; j++) out.push([box.X(D.times[j]), box.Y(v[j])]);
+  const j = out.length;
+  if (j && j < v.length) { const part = (t - D.times[j - 1]) / (D.times[j] - D.times[j - 1]); out.push([box.X(t), box.Y(v[j - 1] + part * (v[j] - v[j - 1]))]); }
+  return out;
+}
+function cloud() {
+  const c = $("chart").querySelector("canvas"), g = c.getContext("2d"), r = devicePixelRatio || 1;
+  c.width = box.width * r; c.height = box.height * r; g.scale(r, r);
+  g.beginPath(); g.rect(box.L, box.T, box.R - box.L, box.B - box.T); g.clip();
+  const others = seen.filter(i => i !== life); g.lineWidth = 1; g.globalAlpha = Math.max(.1, Math.min(.5, 2.2 / Math.sqrt(others.length || 1)));
+  const inks = S.map((_, k) => getComputedStyle(document.documentElement).getPropertyValue("--c" + k));
+  others.forEach(i => S.forEach((s, k) => {
+    g.strokeStyle = inks[k]; g.beginPath(); points(paths(s, i), t1).forEach(([x, y]) => g.lineTo(x, y)); g.stroke(); }));
+}
+let bold, marks;
 function draw() {
-  const [lo, hi] = range(); Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
-  D.scenarios.forEach((s, k) => {
-    const g = $("svg" + k); g.replaceChildren();
-    const clip = svg("clipPath", {id: "c" + k}); clip.append(svg("rect", {x: L, y: T, width: W - L - R, height: H - T - B})); g.append(clip);
-    const raw = (hi - lo) / 5, unit = 10 ** Math.floor(Math.log10(raw)), gap = [1, 2, 5, 10].find(m => m * unit >= raw) * unit;
-    for (let v = Math.ceil(lo / gap) * gap; v <= hi; v += gap) {
-      g.append(svg("line", {x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--grid)"}), svg("text", {x: L - 6, y: Y(v) + 4, "text-anchor": "end"}, nice(v))); }
-    const step = Math.max(1, Math.ceil((t1 - t0) / 6));
-    for (let y = Math.ceil(t0); y <= t1; y += step) g.append(svg("text", {x: X(y), y: H - 8, "text-anchor": "middle"}, y));
-    if (D.now > t0 && D.now < t1) g.append(svg("line", {x1: X(D.now), x2: X(D.now), y1: T, y2: H - B, stroke: "var(--muted)"}), svg("text", {x: X(D.now) + 4, y: T + 11}, "now"));
-    const paths = svg("g", {"clip-path": `url(#c${k})`, fill: "none"}); g.append(paths);
-    s.paths[track].forEach((p, i) => { if (fits(i)) paths.append(svg("path", {d: line(p), stroke: s.colour, "stroke-width": 1, class: "p"})); });
-    if (said.every(a => a === null)) { const q = s.quantiles[track];
-    for (const e of ["q05", "q95"]) paths.append(svg("path", {d: line(q[e]), stroke: "var(--ink)", "stroke-dasharray": "5 4"}));
-    paths.append(svg("path", {d: line(q.q50), stroke: "var(--ink)", "stroke-width": 2.2})); }
-    paths.append(svg("g", {id: "top" + k}));
-    s.real.filter(r => r[0] === track).forEach(r => g.append(svg("circle", {cx: X(r[1]), cy: Y(r[2]), r: 6, fill: "var(--bg)", stroke: "var(--ink)", "stroke-width": 2.5})));
-  });
-  show();
+  setup(); const g = $("chart").querySelector("svg"), {L, R, T, B, X, Y, lo, hi, width, side} = box; g.replaceChildren();
+  g.setAttribute("viewBox", `0 0 ${width} ${box.height}`); g.setAttribute("aria-label", `${D.tracks[track].title} over time on each path, and where the lives end`);
+  const raw = (hi - lo) / 4, unit = 10 ** Math.floor(Math.log10(raw)), gap = [1, 2, 5, 10].find(m => m * unit >= raw) * unit;
+  for (let v = Math.ceil(lo / gap) * gap; v <= hi; v += gap)
+    g.append(svg("line", {x1: L, x2: width, y1: Y(v), y2: Y(v), stroke: Math.abs(v) < gap / 1e6 ? "var(--muted)" : "var(--grid)"}), svg("text", {x: L - 7, y: Y(v) + 4, "text-anchor": "end"}, tick(Math.abs(v) < gap / 1e6 ? 0 : v)));
+  const step = Math.max(1, Math.ceil((t1 - t0) / Math.max(2, Math.floor((R - L) / 70))));
+  for (let y = Math.ceil(t0); y <= t1; y += step) g.append(svg("text", {x: X(y), y: B + 18, "text-anchor": "middle"}, y));
+  g.append(svg("text", {x: L, y: 13}, D.tracks[track].unit), svg("text", {x: R + 14, y: 13}, side < 110 ? "Endings" : "Where they end"));
+  if (begin() !== null) g.append(svg("line", {x1: L, x2: width, y1: Y(begin()), y2: Y(begin()), stroke: "var(--muted)", "stroke-dasharray": "4 4"}), svg("text", {x: R - 4, y: Y(begin()) - 5, "text-anchor": "end"}, "start"));
+  if (D.now > t0 && D.now < t1) g.append(svg("line", {x1: X(D.now), x2: X(D.now), y1: T, y2: B, stroke: "var(--muted)"}), svg("text", {x: X(D.now) + 4, y: T + 11}, "now"));
+  // Endings: how many of the lives seen so far finish at each height, one column per path.
+  const bins = 18, tall = (B - T) / bins, room = side / S.length, spot = v => Math.min(bins - 1, Math.floor((clamp(Y(v)) - T) / tall));
+  const done = at >= 1 ? seen : seen.filter(i => i !== life);
+  const counts = S.map(s => { const n = Array(bins).fill(0); done.forEach(i => n[spot(paths(s, i).at(-1))]++); return n; }), most = Math.max(5, ...counts.flat());
+  counts.forEach((n, k) => { const x = R + 14 + k * room;
+    n.forEach((c, b) => { if (!c) return; const bar = svg("rect", {x, y: T + b * tall + 1, width: Math.max(2, c / most * (room - 8)), height: tall - 2, rx: 2, fill: `var(--c${k})`}); bar.append(svg("title", {}, `${S[k].title}: ${c} of ${done.length} lives`)); g.append(bar); }); });
+  bold = S.map((_, k) => { const halo = svg("path", {fill: "none", stroke: "var(--bg)", "stroke-width": 6, "stroke-linejoin": "round"}), line = svg("path", {fill: "none", stroke: `var(--c${k})`, "stroke-width": 3, "stroke-linejoin": "round"}), tip = svg("circle", {r: 5, fill: `var(--c${k})`, stroke: "var(--bg)", "stroke-width": 2}); g.append(halo, line, tip); return [halo, line, tip]; });
+  marks = S.flatMap((s, k) => happened(s).map(([t]) => { const v = paths(s, life); let j = D.times.findLastIndex(x => x <= t + 1e-6); j = Math.max(0, j);
+    const m = svg("circle", {cx: X(Math.max(t, t0)), cy: clamp(Y(v[j])), r: 5, fill: "var(--bg)", stroke: `var(--c${k})`, "stroke-width": 2.5}); g.append(m); return [m, t]; }));
+  S.forEach(s => s.real.filter(r => r[0] === track).forEach(r => g.append(svg("circle", {cx: X(r[1]), cy: clamp(Y(r[2])), r: 8, fill: "none", stroke: "var(--ink)", "stroke-width": 2.5}))));
+  cloud(); live();
 }
-function show() {
-  const i = hover ?? picked;
-  $("which").textContent = i === null ? "" : `Life ${i + 1} of ${D.scenarios[0].hit.length}`;
-  D.scenarios.forEach((s, k) => {
-    $("svg" + k).querySelectorAll(".p").forEach(p => p.setAttribute("opacity", i === null ? .28 : .08));
-    const top = $("top" + k), box = $("life" + k); top.replaceChildren(); box.replaceChildren();
-    if (i === null) { box.append(el("span", "Pick a line to read that life.")); return; }
-    const p = s.paths[track][i]; top.append(svg("path", {d: line(p), stroke: s.colour, "stroke-width": 3}));
-    const happened = D.events.map(e => [s.when[e.name][i], label(e.name)]).filter(e => e[0] !== null).sort((a, b) => a[0] - b[0]);
-    const list = el("ul");
-    happened.forEach(([when, what]) => {
-      const j = Math.max(0, D.times.findLastIndex(t => t <= when));
-      top.append(svg("circle", {cx: X(Math.max(when, t0)), cy: Y(p[j]), r: 5, fill: s.colour, stroke: "var(--bg)", "stroke-width": 2}));
-      list.append(el("li", `${when.toFixed(1)}: ${what}`));
-    });
-    if (!happened.length) list.append(el("li", "none of the turning points"));
-    box.append(list);
-    D.tracks.forEach(t => box.append(el("div", `${label(t.name)} at the end: ${nice(s.paths[t.name][i].at(-1))} ${t.unit}`)));
-    box.append(el("div", `The outcome you asked about: ${s.hit[i] ? "yes" : "no"}`));
-  });
+/** Move the highlighted life to the moment `at` (0 is the start, 1 the end). */
+function live() {
+  const t = t0 + at * (t1 - t0);
+  S.forEach((s, k) => { const p = points(paths(s, life), t).map(([x, y]) => [x, clamp(y)]), d = "M" + p.map(q => q[0].toFixed(1) + " " + q[1].toFixed(1)).join("L"), [halo, line, tip] = bold[k];
+    halo.setAttribute("d", d); line.setAttribute("d", d); tip.setAttribute("cx", p.at(-1)[0]); tip.setAttribute("cy", p.at(-1)[1]); });
+  marks.forEach(([m, d]) => m.setAttribute("visibility", d <= t + 1e-6 ? "visible" : "hidden"));
+  document.querySelectorAll("#cards li, #cards .then").forEach(e => e.classList.toggle("wait", +e.dataset.t > t + 1e-6));
+  S.forEach((s, k) => { const last = at < 1 && happened(s).findLast(([d]) => d <= t + 1e-6); $("legend").children[k].lastChild.textContent = last ? `${big(when(last[0]))}: ${last[1].told}` : ""; });
+  $("ends").classList.toggle("wait", at < 1);
 }
-function nearest(k, ev) {
-  const b = $("svg" + k).getBoundingClientRect(), x = (ev.clientX - b.left) * W / b.width, y = (ev.clientY - b.top) * H / b.height;
-  const j = Math.max(0, Math.min(D.times.length - 1, Math.round((x - L) / (W - L - R) * (D.times.length - 1))));
-  let best = null, gap = 25;
-  D.scenarios[k].paths[track].forEach((p, i) => { if (!fits(i)) return; const d = Math.abs(Y(p[j]) - y); if (d < gap) { gap = d; best = i; } });
-  return best;
+/** The value every life starts from, or null if they differ. */
+function begin() {
+  const all = S.flatMap(s => s.paths[track].map(p => p[0])), a = Math.min(...all), b = Math.max(...all);
+  return b - a <= .01 * (box.hi - box.lo) ? (a + b) / 2 : null;
 }
-D.scenarios.forEach((s, k) => {
-  const box = el("section"), head = el("h2"), dot = el("span"); dot.className = "key"; dot.style.background = s.colour;
-  head.append(dot, label(s.name)); const about = el("p", s.description); about.className = "muted";
-  const g = svg("svg", {id: "svg" + k, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Simulated lives: " + s.name});
-  const life = el("div"); life.className = "life"; life.id = "life" + k;
-  g.addEventListener("pointermove", ev => { if (ev.pointerType === "mouse") { const n = nearest(k, ev); if (n !== hover) { hover = n; show(); } } });
-  g.addEventListener("pointerleave", () => { hover = null; show(); });
-  g.addEventListener("click", ev => { picked = nearest(k, ev); show(); });
-  box.append(head, about, g, life); $("panels").append(box);
-});
-D.tracks.forEach(t => {
-  const b = el("button", `${label(t.name)} (${t.unit})`); b.title = t.description; b.setAttribute("aria-pressed", t.name === track);
-  b.onclick = () => { track = t.name; [...$("tracks").children].forEach(c => c.setAttribute("aria-pressed", c === b)); draw(); };
-  $("tracks").append(b);
-});
-$("random").onclick = () => { const f = fitting(); picked = f.length ? f[Math.floor(Math.random() * f.length)] : null; hover = null; show(); };
-$("clear").onclick = () => { picked = hover = null; show(); };
-D.questions.forEach((q, k) => {
-  const box = el("div"), name = el("label", q.question), pick = el("select"), note = el("p"); box.className = "ask"; note.className = "muted";
-  name.htmlFor = pick.id = "ask" + k; pick.append(new Option("I have not said", ""), ...q.answers.map((a, j) => new Option(a, j)));
-  pick.onchange = () => {
-    said[k] = pick.value === "" ? null : +pick.value; picked = hover = null;
-    const c = q.chance[said[k]];
-    if (said[k] !== null && !c) note.textContent = "Too few of the lives like yours gave this answer to say.";
-    else note.textContent = c ? `With this answer alone, in "${D.primary}": ${pct(c[0])} (${pct(c[1])} to ${pct(c[2])}). Only lives that fit your answers are drawn: ${fitting().length} of ${q.of.length}. The table below still covers all lives.` : "";
-    draw();
-  };
-  box.append(name, pick, note); $("ask").append(box);
-});
-const head = el("tr"); head.append(el("th", "Turning point"), ...D.scenarios.map(s => el("th", label(s.name)))); $("events").append(head);
-D.events.forEach(e => {
-  const row = el("tr"), name = el("td", label(e.name)); const d = el("div", e.description); d.className = "muted"; name.append(d); row.append(name);
-  D.scenarios.forEach(s => { const c = s.chance[e.name]; row.append(el("td", `${pct(c[0])} (${pct(c[1])} to ${pct(c[2])})`)); });
-  $("events").append(row);
-});
-draw();
+
+// --- one life in words ------------------------------------------------------
+const happened = s => D.events.map((e, j) => [s.when[j][life], e]).filter(x => x[0] !== null).sort((a, b) => a[0] - b[0]);
+function story() {
+  $("which").textContent = why; $("cards").replaceChildren(...S.map((s, k) => {
+    const card = el("div", undefined, "card"), h = el("h3"), list = el("ol"); h.append(dot(k), s.title); card.append(h, el("div", s.description, "muted"), list);
+    const line = (a, b, t) => { const li = el("li"); li.append(el("span", a), el("span", b)); li.dataset.t = t; list.append(li); };
+    happened(s).forEach(([t, e]) => line(big(when(t)), e.told, t));
+    // What most lives on this path go through and this one was spared, or missed.
+    D.events.forEach((e, j) => { if (s.when[j][life] === null && s.when[j].filter(x => x !== null).length > N / 2) line("Never", e.untold || `${e.told}, though it happens in most of these lives`, t1); });
+    if (!list.children.length) line("", "No big turning points in this life.", t1);
+    if (s.hit.includes(1) && s.hit.includes(0)) { const p = el("div", s.hit[life] ? "In this life, the answer to your question is yes." : "In this life, the answer to your question is no.", "then muted"); p.dataset.t = t1; card.append(p); }
+    return card;
+  }));
+  const head = el("tr"); head.append(el("th", big(when(t1))), ...S.map((s, k) => { const c = el("th"); c.append(dot(k), s.title); return c; }));
+  $("ends").replaceChildren(head, ...D.tracks.map((t, j) => { const r = el("tr"), n = el("td", t.title); n.append(el("div", t.unit, "muted")); r.append(n, ...S.map(s => el("td", nice(s.paths[j][life].at(-1))))); return r; }));
+}
+function tally() {
+  const n = at >= 1 ? seen.length : seen.length - 1; let text = `You have seen ${n} of ${pool.length} lives${said.some(a => a !== null) ? " of people who answered like you" : ""}. Tap a line to read that life.`;
+  if (n >= 20) S.forEach(s => { const e = seen.map(i => paths(s, i).at(-1)), b = begin();
+    text += ` “${s.title}”: half end above ${nice(median(e))}${b === null ? "" : `, and ${of100(e.filter(v => v > b).length / e.length)} of 100 end higher than they started`}.`; });
+  $("pile").textContent = text;
+  const left = pool.length - n; $("ten").disabled = $("all").disabled = left <= 0; $("more").disabled = pool.length < 2;
+}
+function play(i, title, animate = true) {
+  cancelAnimationFrame(frame); life = i; why = title; if (!seen.includes(i)) seen.push(i);
+  at = animate && !calm ? 0 : 1; story(); draw(); tally();
+  if (at === 1) return;
+  let from = null;
+  const go = now => { from ??= now; at = Math.min(1, (now - from) / TIME); if (at < 1) { live(); frame = requestAnimationFrame(go); } else { draw(); tally(); } };
+  frame = requestAnimationFrame(go);
+}
+const settle = () => { if (at < 1) { cancelAnimationFrame(frame); at = 1; } };
+const unseen = () => { const left = pool.filter(i => !seen.includes(i)); for (let i = left.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [left[i], left[j]] = [left[j], left[i]]; } return left; };
+const pick = (list, title) => { const fresh = list.filter(i => !seen.includes(i)), from = fresh.length ? fresh : list; play(from[Math.floor(Math.random() * from.length)], title); };
+/** The life nearest to the middle of all lives on every path and side of life. */
+function typical() {
+  const total = new Map(pool.map(i => [i, 0]));
+  S.forEach(s => s.paths.forEach(all => { const ends = pool.map(i => all[i].at(-1)).sort((a, b) => a - b), scale = (ends[Math.floor(.9 * (ends.length - 1))] - ends[Math.floor(.1 * (ends.length - 1))]) || 1;
+    D.times.forEach((_, j) => { const m = median(pool.map(i => all[i][j])); pool.forEach(i => total.set(i, total.get(i) + ((all[i][j] - m) / scale) ** 2)); }); }));
+  return pool.reduce((a, b) => total.get(b) < total.get(a) ? b : a);
+}
+function fresh() { seen = []; play(typical(), "One typical life"); }
+
+// --- controls ---------------------------------------------------------------
+D.tracks.forEach((t, j) => { const b = el("button", t.title); b.title = t.description; b.setAttribute("aria-pressed", j === track);
+  b.onclick = () => { track = j; [...$("tracks").children].forEach(c => c.setAttribute("aria-pressed", c === b)); draw(); tally(); }; $("tracks").append(b); });
+S.forEach((s, k) => { const e = el("div"); e.append(dot(k), el("b", s.title), el("span", "", "now")); $("legend").append(e); });
+$("more").onclick = () => pick(pool, "Another life");
+const add = n => { settle(); seen.push(...unseen().slice(0, n)); draw(); tally(); };
+$("ten").onclick = () => add(10); $("all").onclick = () => add(N); $("reset").onclick = fresh;
+{
+  const f = $("find"), find = (label, title, test) => { const b = el("button", label); b.onclick = () => { const l = pool.filter(test); l.length ? pick(l, title) : $("pile").textContent = "None of these lives went like that."; }; f.append(b); };
+  if (P.hit.includes(1) && P.hit.includes(0)) { find("A yes life", "A life where the answer is yes", i => P.hit[i]); find("A no life", "A life where the answer is no", i => !P.hit[i]); }
+  const s = el("select"); s.setAttribute("aria-label", "Find a life by what happens in it"); s.append(new Option("Find a life where…", ""));
+  S.forEach((p, k) => { const g = el("optgroup"); g.label = p.title; D.events.forEach((e, j) => { const n = p.when[j].filter(x => x !== null).length;
+    if (n) g.append(new Option(e.told, `${k} ${j} 1`)); if (n && n < N) g.append(new Option(e.untold || `Not: ${e.told}`, `${k} ${j} 0`)); }); s.append(g); });
+  s.onchange = () => { if (!s.value) return; const [k, j, yes] = s.value.split(" ").map(Number), l = pool.filter(i => (S[k].when[j][i] !== null) === !!yes), text = s.selectedOptions[0].text; s.value = "";
+    l.length ? pick(l, `“${S[k].title}”: ${text}`) : $("pile").textContent = "None of these lives went like that."; }; f.append(s);
+}
+$("chart").onclick = ev => { const b = $("chart").getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top; if (x > box.R + 4) return;
+  const j = Math.max(0, Math.min(D.times.length - 1, Math.round((x - box.L) / (box.R - box.L) * (D.times.length - 1)))); let best = null, gap = 25;
+  S.forEach(s => seen.forEach(i => { const d = Math.abs(box.Y(paths(s, i)[j]) - y); if (d < gap) { gap = d; best = i; } }));
+  if (best !== null && best !== life) play(best, "The life you tapped", false); };
+
+// --- what only the person knows ---------------------------------------------
+$("ask").hidden = !D.questions.length;
+D.questions.forEach((q, k) => { const card = el("div", undefined, "card"), set = el("fieldset"), list = el("div", undefined, "answers"); set.append(el("legend", q.question), list); card.append(set);
+  q.answers.forEach((a, j) => { const b = el("button", a); b.setAttribute("aria-pressed", false);
+    b.onclick = () => { said[k] = said[k] === j ? null : j; [...list.children].forEach((c, m) => c.setAttribute("aria-pressed", said[k] === m)); answered(); }; list.append(b); }); $("questions").append(card); });
+/** The most answers that enough simulated people share. If some must go, those that change the result least go first. */
+function usable() {
+  const given = said.flatMap((a, q) => a === null ? [] : [q]), sets = [];
+  const weight = q => { const c = D.questions[q].chance.filter(Boolean).map(x => x[0]); return c.length ? Math.max(...c) - Math.min(...c) : 0; };
+  for (let m = 1; m < 1 << given.length; m++) sets.push(given.filter((_, j) => m >> j & 1));
+  const sum = u => u.reduce((t, q) => t + weight(q), 0);
+  sets.sort((a, b) => b.length - a.length || sum(b) - sum(a));
+  for (const used of sets) { let n = 0, yes = 0;
+    if (used.length === 1) { if (D.questions[used[0]].chance[said[used[0]]]) return {used, n, yes}; continue; }
+    for (let i = 0; i < D.all.hit.length; i++) if (used.every(q => +D.all.of[q][i] === said[q])) { n++; yes += +D.all.hit[i]; }
+    if (n * D.all.worth >= ENOUGH) return {used, n, yes}; }
+  return {used: [], n: 0, yes: 0};
+}
+function answered() {
+  const given = said.filter(a => a !== null).length, [title, text] = [$("mine").querySelector("strong"), $("mine").querySelector("p")];
+  pool = [...Array(N).keys()].filter(fits); $("mine").hidden = !given; $("mine").querySelector("button").hidden = !pool.length;
+  if (D.chance && given) {
+    const {used, n, yes} = usable(), one = used.length === 1 ? D.questions[used[0]].chance[said[used[0]]] : null, who = " of people who answered like you";
+    if (one) { title.textContent = lead(...one); text.textContent = sentence(of100(one[0]) + " of 100", who) + ` It could be as few as ${of100(one[1])} or as many as ${of100(one[2])}.`; }
+    else if (used.length) { const tenths = Math.round(10 * yes / n); title.textContent = lead(yes / n);
+      text.textContent = sentence(tenths === 0 ? "almost none of the" : tenths === 10 ? "almost all" : `about ${tenths} of 10`, who) + ` This is a rough figure, from about ${Math.round(n * D.all.worth)} simulated people.`; }
+    else { title.textContent = "That is a rare answer."; text.textContent = "Too few simulated people gave it to put a number on it."; }
+    const out = said.flatMap((a, q) => a === null || used.includes(q) ? [] : [`“${D.questions[q].answers[a]}”`]);
+    if (used.length && out.length) text.textContent += ` Too few people gave all your answers, so this leaves out ${out.join(" and ")}.`;
+  } else if (given) { title.textContent = "Lives of people like you"; text.textContent = pool.length ? `${pool.length} of the ${N} lives on this page belong to people who gave these answers.` : ""; }
+  if (given && !pool.length) text.textContent += " None of the lives drawn on this page match, so the chart still shows everyone.";
+  if (!pool.length) pool = [...Array(N).keys()];
+  settle(); seen = []; play(typical(), given && $("mine").querySelector("button").hidden === false ? "A typical life of someone like you" : "One typical life", false);
+}
+$("mine").querySelector("button").onclick = () => { $("stage").scrollIntoView({behavior: calm ? "auto" : "smooth"}); play(life, "A typical life of someone like you"); };
+
+// --- the details ------------------------------------------------------------
+{
+  const head = el("tr"); head.append(el("th", ""), ...S.map(s => el("th", s.title))); $("events").append(head);
+  D.events.forEach((e, j) => { const row = el("tr"), name = el("td", e.told); name.append(el("div", e.description, "muted")); row.append(name);
+    S.forEach(s => { const [p, lo, hi] = s.chance[j]; row.append(el("td", lo === hi ? of100(p) : `${of100(p)} (${of100(lo)} to ${of100(hi)})`)); }); $("events").append(row); });
+}
+let wide = 0; new ResizeObserver(() => { const w = $("chart").clientWidth; if (w !== wide) { wide = w; if (box) draw(); } }).observe($("chart"));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => draw());
+seen = []; play(typical(), "One typical life", false);
+// The first life waits until the chart is on screen, so that nobody misses it.
+new IntersectionObserver((e, o) => { if (e.some(x => x.isIntersecting)) { o.disconnect(); if (seen.length === 1) play(life, why); } }, {threshold: .5}).observe($("chart"));
 </script>
 </body>
 </html>

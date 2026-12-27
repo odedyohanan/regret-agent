@@ -1,6 +1,7 @@
 """End-to-end runs with a scripted model and synthetic data, on two unrelated subjects."""
 
 import json
+import re
 from datetime import date
 
 import numpy as np
@@ -108,6 +109,10 @@ def run(tmp_path, store, budget, provider, **kw):
     return root, run_experiment(
         "synthetic?", root, provider, budget, as_of=date(2024, 1, 1), store=store, quiet=True, **kw
     )
+
+
+def page_data(root):
+    return json.loads(re.search(r"const D = (.*);\n", (root / "lives.html").read_text())[1])
 
 
 def growth(**kw):
@@ -224,6 +229,8 @@ def test_wide_ignorance_leads_to_refusal_without_a_headline(tmp_path, store, bud
     root, verdict = run(tmp_path, store, budget, growth(model=model), inputs={"effort": 1})
     assert verdict.status == "insufficient_evidence" and "one fixed person" in " ".join(verdict.reasons)
     assert "No headline probability" in (root / "report.md").read_text()
+    data = page_data(root)
+    assert data["chance"] is None and data["all"] is None  # the page must not give a number either
     assert verdict.close_call is None
 
 
@@ -235,7 +242,7 @@ def test_a_close_call_is_shown_wherever_the_verdict_is(tmp_path, store, budget):
     request["budget"]["max_world_width"] = width + 0.01  # as if the limit had been just above
     (root / "request.json").write_text(json.dumps(request))
     assert main(["report", str(root)]) == 0
-    assert "Close call" in (root / "report.md").read_text() and "Close call" in (root / "lives.html").read_text()
+    assert "Close call" in (root / "report.md").read_text() and page_data(root)["close"]
 
 
 def loaded_width(root):
@@ -326,7 +333,23 @@ def test_lives_agree_with_the_outcome_and_with_theory(tmp_path, store, budget):
         assert np.allclose(event.by_time, expected, atol=0.04)
         assert all(len(v) == 7 for v in r.tracks["level"].values())
     page = (root / "lives.html").read_text()
-    assert "/*DATA*/null" not in page and '"times": [2018.0' in page
+    assert "/*DATA*/null" not in page and '"times":[2018.0' in page
+
+
+def test_the_page_speaks_plainly(tmp_path, store, budget, capsys):
+    frame = hypothesis([personal("effort")], {"start": 2018, "opens_it": 1}, {"start": 2021, "opens_it": 0})
+    frame["scenarios"][0]["description"] = "You go. The level_up date is fixed because opens_it is 1."
+    frame["scenarios"][1]["title"] = "You stay"
+    frame["events"][0].update(told="You cross the line.", untold="You never cross the line.")
+    frame["outcome_told"] = "you end higher."
+    root, _ = run(tmp_path, store, budget, growth(frame=frame))
+    page = page_data(root)
+    assert [s["title"] for s in page["scenarios"]] == ["Changed", "You stay"]
+    assert page["scenarios"][0]["description"] == "You go."  # how a scenario is coded is no concern of the reader
+    assert page["events"][0]["told"] == "You cross the line" and page["told"] == "you end higher"
+    assert page["tracks"][0]["title"] == "Level" and page["synthetic"] is True
+    assert main(["report", str(root)]) == 0
+    assert capsys.readouterr().out.splitlines()[0].endswith("lives.html")
 
 
 @pytest.mark.parametrize(
@@ -463,7 +486,13 @@ def test_unknown_only_the_person_can_settle_is_shown_by_answer(tmp_path, store, 
     whole = sum(c.share * c.probability for c in choices)
     assert abs(whole - result.scenarios["changed"].probability) < 1e-9
     report = (root / "report.md").read_text()
-    assert "| 3 | Very |" in report and '"of": [' in (root / "lives.html").read_text()
+    assert "| 3 | Very |" in report
+    # the page combines answers from every saved life, so one answer alone must agree with the engine
+    page = page_data(root)
+    hit, of = page["all"]["hit"], page["all"]["of"][0]
+    for k, choice in enumerate(choices):
+        mine = [int(h) for h, a in zip(hit, of, strict=True) if int(a) == k]
+        assert abs(np.mean(mine) - choice.probability) < 0.05 and page["questions"][0]["chance"][k][0] == choice.probability
     capsys.readouterr()
     assert main(["rerun", str(root), "--answer", "effort=3"]) == 0
     now = float(capsys.readouterr().out.split("before, ")[1].split()[0])

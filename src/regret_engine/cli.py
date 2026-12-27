@@ -276,6 +276,13 @@ def _likeness(c: Calibration) -> str:
     return "\n".join(lines)
 
 
+def _show_where(folder: Path) -> None:
+    """The page to play with comes first; experiments from before life paths have none."""
+    if (folder / "lives.html").exists():
+        print(f"See the lives: {folder / 'lives.html'}")
+    print(f"Full report: {folder / 'report.md'}")
+
+
 def _report(folder: Path) -> int:
     """Rebuild report.md from saved artifacts."""
 
@@ -300,7 +307,7 @@ def _report(folder: Path) -> int:
               if e["event"] == "personal_facts_not_used"]  # fmt: skip
     write_report(folder, load("hypothesis.json", Hypothesis), load("evidence.json", EvidenceRegistry), attempts,
                  verdict, usage, notes)  # fmt: skip
-    print(folder / "report.md")
+    _show_where(folder)
     return 0
 
 
@@ -352,9 +359,10 @@ def main(argv: list[str] | None = None) -> int:
     except (LLMError, BudgetExceeded, SandboxUnavailable, SandboxError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"{verdict.status}: {root / 'report.md'}")
+    print(verdict.status)
     if verdict.close_call:
         print(f"Close call. {verdict.close_call}")
+    _show_where(root)
     return 0
 
 

@@ -209,17 +209,18 @@ def _real_life(final: Attempt) -> list[str]:
     return doc
 
 
-def _lives(root: Path, h: Hypothesis, final: Attempt, image: str, headline: str) -> list[str]:
+def _lives(root: Path, h: Hypothesis, final: Attempt, image: str, verdict: Verdict, synthetic: bool) -> list[str]:
     """The lives section of the report, and the page to explore them."""
     r = final.result.shown
-    sample = lives.load_lives(lives.load_samples(root, r.calibrated), h)
+    samples = lives.load_samples(root, r.calibrated)
+    sample = lives.load_lives(samples, h)
     asked = {p.name: p.ask for p in final.proposal.spec.parameters if p.ask}
-    lives.write_explorer(root, h, r, sample, headline, SERIES, asked)
+    lives.write_explorer(root, h, r, samples, verdict, asked, synthetic)
     names = [s.name for s in h.scenarios]
     doc = [
         "## The lives\n",
         "Each thin line is one simulated life. The thick line is the median and the dashed lines hold 90% of all "
-        "lives. Open [lives.html](lives.html) in a browser to pick out single lives."
+        "lives. Open [lives.html](lives.html) in a browser to watch them one at a time."
         + (" Rings mark what really happened to you.\n" if r.calibrated else "\n"),
         image,
         "How often each turning point happens, with the 90% range over what is unknown:\n",
@@ -247,6 +248,8 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
     if registry.synthetic:
         doc.append("> **Synthetic test data.** This run used made-up fixtures. Nothing here is historical evidence.\n")
     doc.append(f"**{STATUS[verdict.status]}**\n\n{_bullets(verdict.reasons)}")
+    if final and h.tracks:
+        doc.append("**[Explore the lives](lives.html)** in a browser. This file holds the details behind them.\n")
     if verdict.close_call:
         doc.append(f"> **Close call.** {verdict.close_call}\n")
     images = {}
@@ -274,13 +277,7 @@ def write_report(root: Path, hypothesis: Hypothesis, registry: EvidenceRegistry,
         doc.append(headline)
         doc += _real_life(final)
         if h.tracks:
-            summary = headline if verdict.status == "insufficient_evidence" else (
-                          f"{h.outcome} In “{_label(r.primary)}”: {main.probability:.0%} of lives"
-                          f"{' that fit your real one' if r.calibrated else ''}, "
-                          f"{everything.low:.0%} to {everything.high:.0%} depending on what is unknown.")  # fmt: skip
-            if verdict.close_call:
-                summary += f" Close call: {verdict.close_call}"
-            doc += _lives(root, h, final, images["lives"], summary)
+            doc += _lives(root, h, final, images["lives"], verdict, registry.synthetic)
         doc += ["## The outcome you asked about\n", images["probability"]]
         rows = []
         for s in h.scenarios:
