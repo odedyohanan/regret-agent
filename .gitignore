@@ -5,8 +5,6 @@ __pycache__/
 bridge/
 .env
 .env.*
-# Text copied from web sources, which may be copyrighted: originals, their text, and calls that quote whole pages
-experiments/*/documents/*/raw
-experiments/*/documents/*/text.txt
-experiments/*/extraction/*/document
-experiments/*/llm_calls/*-research.json
+# Runs and measurements stay local: they hold copied source texts and what people said about themselves
+/experiments/
+/benchmarks/

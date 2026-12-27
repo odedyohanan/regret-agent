@@ -58,30 +58,32 @@ checks.
 Budgets (`--tokens`, `--max-tasks`, `--research-steps`, `--simulations`, `--seed` and others) are listed by
 `regret-engine run --help`.
 
-Check that a finished experiment reproduces exactly, or try another seed:
+Each run is saved in its own folder under `experiments/`, or in the one given with `--out`. In the commands below, replace
+`experiments/my-run` with that folder, and the names in capitals with names from its report. Check that a finished
+experiment reproduces exactly, or try another seed with `--seed`:
 
 ```bash
-uv run regret-engine rerun experiments/moscow-mortgage
+uv run regret-engine rerun experiments/my-run
 ```
 
 Try personal details on a finished experiment, with no model calls:
 
 ```bash
-uv run regret-engine rerun experiments/moscow-mortgage --input loan_term_years=15
+uv run regret-engine rerun experiments/my-run --input NAME=15
 ```
 
 Some results turn on something only you can judge. The report then lists the question and the probability for each answer,
 and `rerun` applies yours, again with no model calls:
 
 ```bash
-uv run regret-engine rerun experiments/cafe-or-job-3 --answer enjoy_fit=3
+uv run regret-engine rerun experiments/my-run --answer NAME=3
 ```
 
 If you really lived one of the paths, say how it went. The engine then keeps only simulated people whose life on that path
 went like yours and shows them on the other paths. It says so if the model almost never produces a life like yours:
 
 ```bash
-uv run regret-engine rerun experiments/cafe-or-job-3 --fact personal_savings=250000 --fact day_enjoyment@2022=4 --fact burnout=no
+uv run regret-engine rerun experiments/my-run --fact SAVINGS=250000 --fact ENJOYMENT@2022=4 --fact BURNOUT=no
 ```
 
 A fact is a track's value (today, or `@year`), or `yes`, `no` or a year for an event. A new interactive run asks for these.
@@ -92,7 +94,7 @@ reviewed.
 Improve the model of an earlier experiment without paying for its research again:
 
 ```bash
-uv run regret-engine run --reuse experiments/cafe-or-job-2 --out experiments/cafe-or-job-3 --provider claude-cli
+uv run regret-engine run --reuse experiments/my-run --out experiments/my-run-2 --provider claude-cli
 ```
 
 Rebuild a report from saved artifacts with `regret-engine report <folder>`. Results so far and known weaknesses are in
@@ -113,10 +115,7 @@ Rebuild a report from saved artifacts with `regret-engine report <folder>`. Resu
 | `model/v1…` | Every model version with its results and review |
 | `log.jsonl`, `llm_calls/` | Event log and every prompt and reply |
 
-Text copied from web sources may be copyrighted, so git ignores it: `raw` and `text.txt` in `documents/`, `document` in
-`extraction/`, and the research calls in `llm_calls/`. Simulations and reports work without them. To recheck a quote, open
-the address in `source.json`; its `sha256` shows whether the page is still the same.
-
+Git ignores the whole `experiments/` folder. It contains text copied from web sources, which may be copyrighted, and
 `llm_calls/` and `hypothesis.json` contain whatever you said about yourself.
 
 ## Test

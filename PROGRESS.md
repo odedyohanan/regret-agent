@@ -27,7 +27,7 @@ not good enough. The LLM never states a probability. Mortgage and cities were on
 
 ## Now
 
-`lives.html` was rebuilt on the branch `lives-page` after a review from the view of a reader without statistics: one life
+`lives.html` was rebuilt after a review from the view of a reader without statistics: one life
 unfolds, more pile up beside a chart of endings (inspired by https://www.youtube.com/watch?v=4XuoO_lw-u0), a plain answer
 comes first, and several answers give one combined result. The four cafe pages and reports were rebuilt with
 `regret-engine report`. They have no plain wording, because their framing predates it; new runs ask the model for it.
@@ -37,12 +37,15 @@ comes first, and several answers give one combined result. The four cafe pages a
 path really lived: 60%, with hardly a narrower range. Details in `docs/EVALUATION.md`. Nothing is in progress.
 Everything is committed locally; there is no remote.
 
+`experiments/` and `benchmarks/` are on the author's disk only. On 2026-12-27 they were removed from git and its history,
+so commit ids from before then no longer exist. A fresh clone has no saved experiments.
+
 The plain 90% range now uses 2,000 people instead of 200 and is steady to about 1 point (2 for `japanese-n2-agent-sdk`).
 Measured that way, `moscow-mortgage` and `japanese-n2-agent-sdk` sit right at the 60-point limit; see "How steady the
 ranges are" in `docs/EVALUATION.md`. Saved experiments keep their own runner and results. Reports now warn when a verdict
 is within 5 points of that limit; `regret-engine report <folder>` adds the warning to a saved run.
 
-`benchmarks/gpu` compares the mortgage model in NumPy, Numba, JAX and Rust, on the CPU and the Mac GPU. A full engine run
+`benchmarks/gpu` (local only) compares the mortgage model in NumPy, Numba, JAX and Rust, on the CPU and the Mac GPU. A full engine run
 takes 13.5 s today, 3.0 s with Numba and 0.5 s with Rust on the GPU, with the same outcome for every life compared. On
 the heavier `cafe-or-job-3`, Numba takes 9.8 s instead of 22.5 s. The engine uses none of it.
 
@@ -50,7 +53,7 @@ What it did lead to: models are now told in `scenario["report"]` whether the rep
 costly ones otherwise; `runner.py` rejects a model whose lives change with it. A copy of the `cafe-or-job-3` model that
 uses the flag runs in about half the time with an identical result.
 
-Two more speedups were checked on the saved models, on the branch `gpu-check`, and neither was added:
+Two more speedups were checked on the saved models, and neither was added:
 
 - A faster `np.interp` and `np.searchsorted` for evenly spaced tables makes the `moscow-mortgage` model 1.5 times as fast
   (0.55 s instead of 0.83 s for 20,000 lives in both scenarios), with the same outcome for every life. Lookups take at
@@ -111,3 +114,4 @@ uv run regret-engine run "What if ..." --provider claude-cli
   distinct number once: 4.8 s of CPU instead of 17.2 s over the documents of `cafe-or-job-2`, with identical results.
 - 2026-12-27: Checked a faster table lookup and automatic GPU translation on six saved models. Neither was added.
 - 2026-12-27: Reviewed `lives.html` as a reader without statistics and rebuilt it around single lives that unfold and pile up.
+- 2026-12-27: Took `experiments/` and `benchmarks/` out of git and its history before publishing. Not pushed.

@@ -56,5 +56,7 @@ To debug a run, read its `log.jsonl`, then `llm_calls/`.
 - `runner.py` depends only on NumPy and SciPy, so saved experiments run on their own.
 - The repository may become public. Commit no home folder paths, usernames, work email
   addresses or text copied from sources (see `.gitignore`).
+- Only what the engine uses goes into git, plus its tests and documentation. `experiments/` and `benchmarks/` stay on the
+  author's disk; never force-add them. Git has no copy of them, so do not delete or overwrite them.
 - Do not hand-edit files in `experiments/`. They record what actually ran.
 - Keep it small: no new frameworks or infrastructure without a need shown by a run.

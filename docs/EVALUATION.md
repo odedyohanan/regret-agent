@@ -1,10 +1,13 @@
 # Prototype evaluation
 
+The experiment folders named here are not published, because they contain text copied from sources. A new run of the same
+question does its own research and writes its own model, so its numbers will differ.
+
 Question: is model construction dynamic, or does the engine only handle one kind of problem?
 
 Two hypotheses were run on live public data, as of 2026-12-24, with the same engine code paths and prompts for modelling.
 
-| | [Mortgage in Moscow](../experiments/moscow-mortgage/report.md) | [Passing JLPT N2](../experiments/japanese-n2/report.md) |
+| | Mortgage in Moscow (`moscow-mortgage`) | Passing JLPT N2 (`japanese-n2`) |
 |---|---|---|
 | Structure the model chose | Month-by-month loan balance, competing risks (full payoff, refinancing), income limit | Exam-by-exam attempts, study hours against hours needed, hazard of quitting |
 | Fitted from data | Response of early repayment to deposit rates; Moscow-to-Russia rate and term gaps | Exam turnout rate |
@@ -22,7 +25,7 @@ terms from the first domain. So model construction is dynamic across these two. 
 ## A complete run on a local Claude login
 
 The language question was run again on 2026-12-25 with `--provider claude-cli`, so every call was a separate, real model
-call and each research question had its own Claude Agent SDK session. [Report](../experiments/japanese-n2-agent-sdk/report.md).
+call and each research question had its own Claude Agent SDK session. Experiment: `japanese-n2-agent-sdk`.
 
 | | Bridge run | Agent SDK run |
 |---|---|---|
@@ -42,7 +45,7 @@ recorded 81 verified items, including official N2 results for each sitting from 
   three years) to an assumed 50%. That is explained in the report, but it moved the model away from its evidence.
 
 An earlier attempt the same day, with smaller token limits and before the fix below, gave 4% vs 1% from incomplete
-evidence. It is not kept in `experiments/`.
+evidence. It was not kept.
 
 ## How the model was called in the first two runs
 
