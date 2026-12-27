@@ -21,7 +21,7 @@ import httpx
 from .sandbox import SandboxError, run_python
 from .schemas import Source
 
-USER_AGENT = "Mozilla/5.0 (compatible; regret-engine/0.1)"
+USER_AGENT = "Mozilla/5.0 (compatible; regret-agent/0.1)"
 MAX_BYTES = 20_000_000
 
 # Runs in the sandbox: downloaded files are untrusted input to complex parsers.

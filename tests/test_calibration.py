@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 from scipy import stats
 
-from regret_engine import runner
-from regret_engine.cli import main
-from regret_engine.pipeline import run_experiment
-from regret_engine.schemas import Fact, FramedHypothesis, SimulationResult
+from regret_agent import runner
+from regret_agent.cli import main
+from regret_agent.pipeline import run_experiment
+from regret_agent.schemas import Fact, FramedHypothesis, SimulationResult
 
 from .conftest import hypothesis, personal
 from .test_pipeline import asking, growth, run
@@ -175,8 +175,8 @@ def test_a_life_that_does_not_fit_blocks_the_answer(tmp_path, store, budget):
 
 
 def test_a_finished_run_survives_trouble_with_the_facts(tmp_path, store, budget, monkeypatch):
-    from regret_engine import pipeline
-    from regret_engine.sandbox import SandboxError
+    from regret_agent import pipeline
+    from regret_agent.sandbox import SandboxError
 
     first, _ = run(tmp_path, store, budget, asking())
 
@@ -208,7 +208,7 @@ def test_facts_must_fit_the_framing(fact, message):
 
 
 def test_questions_about_the_real_path_can_be_answered_or_skipped(monkeypatch, capsys):
-    from regret_engine import cli
+    from regret_agent import cli
 
     h = FramedHypothesis.model_validate(hypothesis([], {"start": 1}, {"start": 2}) | {"real": "actual"})
     replies = iter(["lots", "3.5", ""])

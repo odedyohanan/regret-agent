@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from regret_engine.config import Budget
-from regret_engine.llm import Reply
-from regret_engine.log import Log
-from regret_engine.web import DocumentStore
+from regret_agent.config import Budget
+from regret_agent.llm import Reply
+from regret_agent.log import Log
+from regret_agent.web import DocumentStore
 
 TABLE = (
     "<html><title>Made-up table</title><table><tr><th>Year</th><th>Rate</th></tr>"
@@ -46,7 +46,7 @@ class Scripted:
         self.replies, self.prompts = replies, []
 
     def generate(self, system, prompt):
-        from regret_engine import prompts
+        from regret_agent import prompts
 
         role = {
             prompts.INTERVIEW: "interview",

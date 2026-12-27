@@ -7,11 +7,11 @@ from datetime import date
 import numpy as np
 import pytest
 
-from regret_engine import modeling
-from regret_engine.cli import main
-from regret_engine.llm import LLM, BudgetExceeded, FileBridgeProvider, LLMError, Reply
-from regret_engine.pipeline import run_experiment
-from regret_engine.schemas import Critique, EvidenceRegistry, FramedHypothesis, ModelProposal, ModelRevision
+from regret_agent import modeling
+from regret_agent.cli import main
+from regret_agent.llm import LLM, BudgetExceeded, FileBridgeProvider, LLMError, Reply
+from regret_agent.pipeline import run_experiment
+from regret_agent.schemas import Critique, EvidenceRegistry, FramedHypothesis, ModelProposal, ModelRevision
 
 from .conftest import ACCEPT, Scripted, hypothesis, personal, plan, research
 
@@ -298,7 +298,7 @@ def test_parameter_provenance_is_enforced(tmp_path, store, budget, changes, mess
 
 def test_llm_repairs_then_gives_up_and_respects_budget(tmp_path, log):
     good = Scripted(critic=["not json", {"decision": "accept"}, ACCEPT])
-    from regret_engine.prompts import CRITIC
+    from regret_agent.prompts import CRITIC
 
     llm = LLM(good, 10_000, log, tmp_path / "calls")
     assert llm.complete("critic", CRITIC, "x", Critique).decision == "accept" and llm.calls == 3
@@ -447,7 +447,7 @@ def test_unaffordable_revision_leaves_the_reviewed_model(tmp_path, store, budget
 
 
 def test_work_is_shared_without_changing_the_answers():
-    from regret_engine.runner import spread
+    from regret_agent.runner import spread
 
     tasks = [lambda k=k: k * k for k in range(11)]
     assert spread(tasks, 4) == spread(tasks, 1) == [k * k for k in range(11)]

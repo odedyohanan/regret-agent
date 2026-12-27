@@ -8,9 +8,9 @@ import pytest
 pytest.importorskip("claude_agent_sdk")
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
 
-from regret_engine import sdk_research
-from regret_engine.llm import LLM
-from regret_engine.schemas import ResearchTask
+from regret_agent import sdk_research
+from regret_agent.llm import LLM
+from regret_agent.schemas import ResearchTask
 
 from .conftest import EXTRACT, URL, Scripted, plan
 

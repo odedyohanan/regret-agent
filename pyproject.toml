@@ -1,5 +1,5 @@
 [project]
-name = "regret-engine"
+name = "regret-agent"
 version = "0.1.0"
 description = "Agentic counterfactual simulation: hypothesis -> evidence -> executable model -> Monte Carlo"
 requires-python = ">=3.11"
@@ -23,7 +23,7 @@ anthropic = ["anthropic>=1"]
 agent-sdk = ["claude-agent-sdk>=0.1"]
 
 [project.scripts]
-regret-engine = "regret_engine.cli:main"
+regret-agent = "regret_agent.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6"]

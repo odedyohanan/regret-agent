@@ -1,4 +1,4 @@
-# Regret Engine
+# Regret Agent
 
 Simulates the lives you might have had, or might still have. Ask about any fork: one country or another, one university
 or another, a business or a job. The engine interviews you, decides what needs to be known, sends research agents to find
@@ -49,7 +49,7 @@ uv sync --extra agent-sdk
 From a terminal:
 
 ```bash
-uv run regret-engine run "What if I had quit my job in 2019 and opened my own cafe? Would my life be better?" --provider claude-cli
+uv run regret-agent run "What if I had quit my job in 2019 and opened my own cafe? Would my life be better?" --provider claude-cli
 ```
 
 The engine first asks what a better life means to you, then for the facts that matter most. Skip anything you like: it is
@@ -59,7 +59,7 @@ treated as unknown and shown as such. `--no-interactive` turns the questions off
 Or from inside Claude Code: open the repository there and ask, for example:
 
 ```text
-Run the regret engine with --provider claude-cli, in the background, on: "What if I had moved to Berlin in 2020?"
+Run the regret agent with --provider claude-cli, in the background, on: "What if I had moved to Berlin in 2020?"
 About me: ...
 ```
 
@@ -100,34 +100,34 @@ session and `--agent-model` changes its model (Claude Sonnet by default). Both k
 checks.
 
 Budgets (`--tokens`, `--max-tasks`, `--research-steps`, `--simulations`, `--seed` and others) are listed by
-`regret-engine run --help`.
+`regret-agent run --help`.
 
 Each run is saved in its own folder under `experiments/`, or in the one given with `--out`. In the commands below, replace
 `experiments/my-run` with that folder, and the names in capitals with names from its report. Check that a finished
 experiment reproduces exactly, or try another seed with `--seed`:
 
 ```bash
-uv run regret-engine rerun experiments/my-run
+uv run regret-agent rerun experiments/my-run
 ```
 
 Try personal details on a finished experiment, with no model calls:
 
 ```bash
-uv run regret-engine rerun experiments/my-run --input NAME=15
+uv run regret-agent rerun experiments/my-run --input NAME=15
 ```
 
 Some results turn on something only you can judge. The report then lists the question and the probability for each answer,
 and `rerun` applies yours, again with no model calls:
 
 ```bash
-uv run regret-engine rerun experiments/my-run --answer NAME=3
+uv run regret-agent rerun experiments/my-run --answer NAME=3
 ```
 
 If you really lived one of the paths, say how it went. The engine then keeps only simulated people whose life on that path
 went like yours and shows them on the other paths. It says so if the model almost never produces a life like yours:
 
 ```bash
-uv run regret-engine rerun experiments/my-run --fact SAVINGS=250000 --fact ENJOYMENT@2022=4 --fact BURNOUT=no
+uv run regret-agent rerun experiments/my-run --fact SAVINGS=250000 --fact ENJOYMENT@2022=4 --fact BURNOUT=no
 ```
 
 A fact is a track's value (today, or `@year`), or `yes`, `no` or a year for an event. A new interactive run asks for these.
@@ -138,10 +138,10 @@ reviewed.
 Improve the model of an earlier experiment without paying for its research again:
 
 ```bash
-uv run regret-engine run --reuse experiments/my-run --out experiments/my-run-2 --provider claude-cli
+uv run regret-agent run --reuse experiments/my-run --out experiments/my-run-2 --provider claude-cli
 ```
 
-Rebuild a report from saved artifacts with `regret-engine report <folder>`. Results so far and known weaknesses are in
+Rebuild a report from saved artifacts with `regret-agent report <folder>`. Results so far and known weaknesses are in
 [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## Faster simulations: Rust on the GPU

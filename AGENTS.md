@@ -27,7 +27,7 @@ Tests take about 25 seconds and make no model calls. Live runs take many minutes
 
 ## Where things are
 
-| Path in `src/regret_engine/` | Role |
+| Path in `src/regret_agent/` | Role |
 |---|---|
 | `cli.py` | `run`, `rerun`, `report` |
 | `pipeline.py` | Order of the stages. Start here. |

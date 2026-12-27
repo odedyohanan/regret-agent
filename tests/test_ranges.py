@@ -3,10 +3,10 @@
 import numpy as np
 import pytest
 
-from regret_engine import runner
-from regret_engine.config import Budget
-from regret_engine.pipeline import with_close_call
-from regret_engine.schemas import SimulationResult, Verdict
+from regret_agent import runner
+from regret_agent.config import Budget
+from regret_agent.pipeline import with_close_call
+from regret_agent.schemas import SimulationResult, Verdict
 
 from .test_calibration import MODEL, job
 

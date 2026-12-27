@@ -1,4 +1,4 @@
-# Regret Engine: minimal architecture
+# Regret Agent: minimal architecture
 
 ## What the references contribute
 

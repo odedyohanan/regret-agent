@@ -9,10 +9,10 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-import regret_engine
-from regret_engine import runner
-from regret_engine.research import printed_numbers, verify_dataset, verify_scalar
-from regret_engine.sandbox import (
+import regret_agent
+from regret_agent import runner
+from regret_agent.research import printed_numbers, verify_dataset, verify_scalar
+from regret_agent.sandbox import (
     MAX_PROCESSES,
     MODEL_IMPORTS,
     NICENESS,
@@ -21,8 +21,8 @@ from regret_engine.sandbox import (
     check_code,
     run_python,
 )
-from regret_engine.schemas import Correlation, Distribution, Edge, Extract, Hypothesis, ModelSpec, ScalarClaim
-from regret_engine.web import DocumentStore, FetchError, _check_public
+from regret_agent.schemas import Correlation, Distribution, Edge, Extract, Hypothesis, ModelSpec, ScalarClaim
+from regret_agent.web import DocumentStore, FetchError, _check_public
 
 from .conftest import URL, hypothesis
 
@@ -213,7 +213,7 @@ def test_copula_correlation_and_consistency():
 
 
 def test_engine_has_no_domain_knowledge():
-    source = "\n".join(p.read_text() for p in Path(regret_engine.__file__).parent.glob("*.py")).lower()
+    source = "\n".join(p.read_text() for p in Path(regret_agent.__file__).parent.glob("*.py")).lower()
     for word in ("mortgage", "salary", "house", "yacht", "career", "loan", "principal", "moscow", "russia"):
         assert not re.search(rf"\b{word}", source), word
 

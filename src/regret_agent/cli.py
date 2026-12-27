@@ -170,7 +170,7 @@ def _answers(folder: Path, given: list[tuple[str, float]], job: dict) -> dict[st
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="regret-engine", description="Simulate the lives you might have had, or might yet have.")
+    parser = argparse.ArgumentParser(prog="regret-agent", description="Simulate the lives you might have had, or might yet have.")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run an experiment", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     run.add_argument("question", nargs="?", help="not needed with --reuse")

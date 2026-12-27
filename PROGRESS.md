@@ -30,7 +30,7 @@ not good enough. The LLM never states a probability. Mortgage and cities were on
 `lives.html` was rebuilt after a review from the view of a reader without statistics: one life
 unfolds, more pile up beside a chart of endings (inspired by https://www.youtube.com/watch?v=4XuoO_lw-u0), a plain answer
 comes first, and several answers give one combined result. The four cafe pages and reports were rebuilt with
-`regret-engine report`. They have no plain wording, because their framing predates it; new runs ask the model for it.
+`regret-agent report`. They have no plain wording, because their framing predates it; new runs ask the model for it.
 
 `experiments/cafe-or-job-3` (invented person) reuses the evidence of `cafe-or-job-2` and gives a conditional estimate:
 54% overall, 29% to 83% by the answer to one question. `experiments/cafe-or-job-real-life` adds invented facts about the
@@ -43,7 +43,7 @@ so commit ids from before then no longer exist. A fresh clone has no saved exper
 The plain 90% range now uses 2,000 people instead of 200 and is steady to about 1 point (2 for `japanese-n2-agent-sdk`).
 Measured that way, `moscow-mortgage` and `japanese-n2-agent-sdk` sit right at the 60-point limit; see "How steady the
 ranges are" in `docs/EVALUATION.md`. Saved experiments keep their own runner and results. Reports now warn when a verdict
-is within 5 points of that limit; `regret-engine report <folder>` adds the warning to a saved run.
+is within 5 points of that limit; `regret-agent report <folder>` adds the warning to a saved run.
 
 `benchmarks/gpu` (local only) compares the mortgage model in NumPy, Numba, JAX and Rust, on the CPU and the Mac GPU. A full engine run
 takes 13.5 s today, 3.0 s with Numba and 0.5 s with Rust on the GPU, with the same outcome for every life compared. On
@@ -80,7 +80,7 @@ After that, most useful: a live run on another kind of choice, such as countries
 about their own life. It would also test the parts under "Not verified".
 
 ```bash
-uv run regret-engine run "What if ..." --provider claude-cli
+uv run regret-agent run "What if ..." --provider claude-cli
 ```
 
 ## Not verified

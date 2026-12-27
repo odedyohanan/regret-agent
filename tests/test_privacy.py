@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from regret_engine.log import Log
-from regret_engine.sandbox import SandboxError, run_python
-from regret_engine.web import DocumentStore
+from regret_agent.log import Log
+from regret_agent.sandbox import SandboxError, run_python
+from regret_agent.web import DocumentStore
 
 
 def test_saved_text_does_not_name_the_home_folder(tmp_path, monkeypatch):
