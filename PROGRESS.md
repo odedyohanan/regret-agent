@@ -35,7 +35,7 @@ comes first, and several answers give one combined result. The four cafe pages a
 `experiments/cafe-or-job-3` (invented person) reuses the evidence of `cafe-or-job-2` and gives a conditional estimate:
 54% overall, 29% to 83% by the answer to one question. `experiments/cafe-or-job-real-life` adds invented facts about the
 path really lived: 60%, with hardly a narrower range. Details in `docs/EVALUATION.md`. Nothing is in progress.
-Everything is committed locally; there is no remote.
+The repository is public at https://github.com/odedyohanan/regret-agent (branch `main`, pushed 2026-12-27).
 
 `experiments/` and `benchmarks/` are on the author's disk only. On 2026-12-27 they were removed from git and its history,
 so commit ids from before then no longer exist. A fresh clone has no saved experiments.
@@ -66,23 +66,17 @@ Two more speedups were checked on the saved models, and neither was added:
 
 ## Next
 
-Publish the repository on GitHub. Done: private paths, copied source texts, `experiments/` and `benchmarks/` are out of
-the whole history, which was scanned for keys, emails and usernames; the MIT license is added. Left, in this order:
-
-1. The author chooses the GitHub name (`regret-engine` was suggested) and whether the repository starts private.
-2. Read README.md as a first-time visitor. It shows no example result now that no experiment is published; a screenshot
-   of `lives.html` would help. Say that the person in the cafe example is invented, and give the range with the result.
-3. Scan again, because the history may have grown. Both commands should print nothing:
+The repository is published. Before each push, scan the history; both commands should print nothing:
 
 ```bash
 git log --all --name-only --format= | grep -E '^(experiments|benchmarks)/'
 ```
 
 ```bash
-git grep -nIE '/Users/[a-z]|sk-ant-|BEGIN [A-Z ]*PRIVATE KEY' $(git rev-list --all) -- ':!PROGRESS.md'
+git grep -nIE '/Users/[a-z]|sk-ant-[A-Za-z0-9]|BEGIN [A-Z ]*PRIVATE KEY' $(git rev-list --all) -- ':!PROGRESS.md'
 ```
 
-4. Run the tests and ruff, then create the repository and push, only when the author says so.
+Possible for the public page: a screenshot of `lives.html` in README.md, since no example result is published.
 
 After that, most useful: a live run on another kind of choice, such as countries or universities, by someone who answers
 about their own life. It would also test the parts under "Not verified".
@@ -134,4 +128,6 @@ uv run regret-engine run "What if ..." --provider claude-cli
 - 2026-12-27: Checked a faster table lookup and automatic GPU translation on six saved models. Neither was added.
 - 2026-12-27: Reviewed `lives.html` as a reader without statistics and rebuilt it around single lives that unfold and pile up.
 - 2026-12-27: Took `experiments/` and `benchmarks/` out of git and its history before publishing, and added the MIT
-  license. Not pushed.
+  license.
+- 2026-12-27: Added setup, requirements and limits to README.md, made Opus 5.5 and Sonnet 5.5 the default models, and
+  pushed to GitHub.
