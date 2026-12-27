@@ -66,8 +66,26 @@ Two more speedups were checked on the saved models, and neither was added:
 
 ## Next
 
-Nothing agreed. Most useful: a live run on another kind of choice, such as countries or universities, by someone who
-answers about their own life. It would also test the parts under "Not verified".
+Publish the repository on GitHub. Done: private paths, copied source texts, `experiments/` and `benchmarks/` are out of
+the whole history, which was scanned for keys, emails and usernames; the MIT license is added. Left, in this order:
+
+1. The author chooses the GitHub name (`regret-engine` was suggested) and whether the repository starts private.
+2. Read README.md as a first-time visitor. It shows no example result now that no experiment is published; a screenshot
+   of `lives.html` would help. Say that the person in the cafe example is invented, and give the range with the result.
+3. Scan again, because the history may have grown. Both commands should print nothing:
+
+```bash
+git log --all --name-only --format= | grep -E '^(experiments|benchmarks)/'
+```
+
+```bash
+git grep -nIE '/Users/[a-z]|sk-ant-|BEGIN [A-Z ]*PRIVATE KEY' $(git rev-list --all) -- ':!PROGRESS.md'
+```
+
+4. Run the tests and ruff, then create the repository and push, only when the author says so.
+
+After that, most useful: a live run on another kind of choice, such as countries or universities, by someone who answers
+about their own life. It would also test the parts under "Not verified".
 
 ```bash
 uv run regret-engine run "What if ..." --provider claude-cli
@@ -114,4 +132,5 @@ uv run regret-engine run "What if ..." --provider claude-cli
   distinct number once: 4.8 s of CPU instead of 17.2 s over the documents of `cafe-or-job-2`, with identical results.
 - 2026-12-27: Checked a faster table lookup and automatic GPU translation on six saved models. Neither was added.
 - 2026-12-27: Reviewed `lives.html` as a reader without statistics and rebuilt it around single lives that unfold and pile up.
-- 2026-12-27: Took `experiments/` and `benchmarks/` out of git and its history before publishing. Not pushed.
+- 2026-12-27: Took `experiments/` and `benchmarks/` out of git and its history before publishing, and added the MIT
+  license. Not pushed.

@@ -125,3 +125,7 @@ uv run pytest -n 6
 ```
 
 Tests use invented numbers and a scripted model. Runs on such data are labelled synthetic in the report.
+
+## License
+
+[MIT](LICENSE)
