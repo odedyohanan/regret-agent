@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
+import threading
 from pathlib import Path
 
 from .log import without_home
@@ -19,6 +20,10 @@ BANNED_NAMES = {
     "eval", "exec", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr", "delattr",
     "breakpoint", "input",
 }  # fmt: skip
+# Agents wait cheaply, but the documents they fetch are parsed on this machine. One limit for all of them, however many run.
+MAX_PROCESSES = 3
+NICENESS = 10  # below the user's own programs, which then stay responsive
+_slots = threading.BoundedSemaphore(MAX_PROCESSES)
 # Structural and unit constants. Anything else is a modelling choice and must be a declared parameter.
 UNIT_LITERALS = {0, 1, 2, 3, 4, 7, 10, 12, 24, 52, 60, 100, 365, 365.25, 1000, 1_000_000, 1_000_000_000, 0.5}
 
@@ -116,12 +121,13 @@ def _wrap(command: list[str], workdir: Path, unsafe: bool) -> list[str]:
 
 
 def run_python(script: str, args: list[str], workdir: Path, timeout: int, unsafe: bool = False) -> str:
-    """Run workdir/script. Only workdir is writable, and there is no network."""
+    """Run workdir/script. Only workdir is writable, and there is no network. Waits for a free slot, untimed."""
     workdir = workdir.resolve()
 
     def limits():
         import resource
 
+        os.nice(NICENESS)
         resource.setrlimit(resource.RLIMIT_CPU, (timeout * 4, timeout * 4))
         resource.setrlimit(resource.RLIMIT_FSIZE, (500_000_000, 500_000_000))
 
@@ -130,16 +136,17 @@ def run_python(script: str, args: list[str], workdir: Path, timeout: int, unsafe
         "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1",
     }  # fmt: skip
     command = _wrap([sys.executable, "-I", str(workdir / script), *args], workdir, unsafe)
-    process = subprocess.Popen(
-        command, cwd=workdir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=limits,
-        start_new_session=True,
-    )  # fmt: skip
-    try:
-        out, err = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)  # with any processes it started
-        process.communicate()
-        raise SandboxError(f"timed out after {timeout}s") from None
+    with _slots:
+        process = subprocess.Popen(
+            command, cwd=workdir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=limits,
+            start_new_session=True,
+        )  # fmt: skip
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)  # with any processes it started
+            process.communicate()
+            raise SandboxError(f"timed out after {timeout}s") from None
     if process.returncode:
         raise SandboxError(without_home(err or f"exit code {process.returncode}")[-2500:])
     return out

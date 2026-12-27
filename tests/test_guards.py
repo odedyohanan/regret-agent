@@ -1,6 +1,7 @@
 """The mechanical guards: each stops one way a number could enter without evidence."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,15 @@ from pydantic import ValidationError
 import regret_engine
 from regret_engine import runner
 from regret_engine.research import printed_numbers, verify_dataset, verify_scalar
-from regret_engine.sandbox import MODEL_IMPORTS, CodeRejected, SandboxError, check_code, run_python
+from regret_engine.sandbox import (
+    MAX_PROCESSES,
+    MODEL_IMPORTS,
+    NICENESS,
+    CodeRejected,
+    SandboxError,
+    check_code,
+    run_python,
+)
 from regret_engine.schemas import Correlation, Distribution, Edge, Extract, Hypothesis, ModelSpec, ScalarClaim
 from regret_engine.web import DocumentStore, FetchError, _check_public
 
@@ -207,3 +216,15 @@ def test_engine_has_no_domain_knowledge():
     source = "\n".join(p.read_text() for p in Path(regret_engine.__file__).parent.glob("*.py")).lower()
     for word in ("mortgage", "salary", "house", "yacht", "career", "loan", "principal", "moscow", "russia"):
         assert not re.search(rf"\b{word}", source), word
+
+
+def test_sandboxed_processes_share_one_limit_and_give_way_to_other_programs(tmp_path):
+    (tmp_path / "s.py").write_text(
+        "import os, time\nstart = time.time()\ntime.sleep(0.4)\nprint(start, time.time(), os.getpriority(os.PRIO_PROCESS, 0))"
+    )
+    with ThreadPoolExecutor(8) as pool:
+        lines = list(pool.map(lambda _: run_python("s.py", [], tmp_path, 30), range(8)))
+    runs = [tuple(map(float, line.split())) for line in lines]
+    at_once = [sum(start <= moment < end for start, end, _ in runs) for moment, _, _ in runs]
+    assert 1 < max(at_once) <= MAX_PROCESSES
+    assert all(nice >= NICENESS for _, _, nice in runs)
