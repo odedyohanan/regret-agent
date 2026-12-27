@@ -58,5 +58,6 @@ To debug a run, read its `log.jsonl`, then `llm_calls/`.
   addresses or text copied from sources (see `.gitignore`).
 - Only what the engine uses goes into git, plus its tests and documentation. `experiments/` and `benchmarks/` stay on the
   author's disk; never force-add them. Git has no copy of them, so do not delete or overwrite them.
+  The one exception is `docs/demo/`: a chosen result of an invented person, for visitors who do not run the engine.
 - Do not hand-edit files in `experiments/`. They record what actually ran.
 - Keep it small: no new frameworks or infrastructure without a need shown by a run.

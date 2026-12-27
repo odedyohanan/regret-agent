@@ -10,6 +10,16 @@ the numbers. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
 
 Current status and next steps are in [PROGRESS.md](PROGRESS.md).
 
+## See a result without running anything
+
+![Simulated cafe lives piling up, with how it works and example questions](docs/demo/cafe.gif)
+
+The person is invented. The cafe life comes out better in 54% of simulated lives, but over everything unknown the range is
+6% to 96%, and one question about the person (how they feel about serving people all day) moves it from 29% to 83%.
+
+For the interactive page, open [docs/demo/cafe-lives.html](docs/demo/cafe-lives.html) and press **Download raw file**
+(GitHub shows only its source), then open the file in a browser. It works offline.
+
 ## Requirements
 
 - **[Claude Code](https://code.claude.com/docs), installed and logged in.** The engine is built and tested with Claude: it
@@ -133,6 +143,30 @@ uv run regret-engine run --reuse experiments/my-run --out experiments/my-run-2 -
 
 Rebuild a report from saved artifacts with `regret-engine report <folder>`. Results so far and known weaknesses are in
 [docs/EVALUATION.md](docs/EVALUATION.md).
+
+## Faster simulations: Rust on the GPU
+
+As an experiment, one generated model (the Moscow mortgage) was translated by hand to Rust and to a Mac GPU shader, and
+compared on an Apple M3 Pro. A complete engine run:
+
+| Version | Seconds | Against today |
+|---|---|---|
+| NumPy, 4 processes (what the engine does) | 13.5 | 1x |
+| Numba | 3.0 | 4.5x |
+| Rust, all CPU cores | 2.8 | 4.9x |
+| Rust, GPU | 0.53 | 25x |
+
+The simulation step alone, for 20,000 lives, was about 370 times faster on the GPU (1.4 ms against 512 ms). No life
+compared changed its outcome, though the GPU uses 32-bit numbers. This is one model on one computer. The engine does not
+use any of it, and the benchmark code is not published.
+
+## What could be done next
+
+- **More kinds of choices.** Countries and universities have not been run yet.
+- **Speed.** Have models written so that they can run as compiled or GPU code; today each would need translating by hand.
+- **More providers and systems.** Make real runs with the `anthropic` and `openai` providers, Brave search and Linux.
+- **Runs.** Resume an interrupted run, and limit the time of a research session.
+- **Real lives.** Narrow the range for people who went like your real life, when such lives are rare.
 
 ## What an experiment folder contains
 

@@ -76,8 +76,6 @@ git log --all --name-only --format= | grep -E '^(experiments|benchmarks)/'
 git grep -nIE '/Users/[a-z]|sk-ant-[A-Za-z0-9]|BEGIN [A-Z ]*PRIVATE KEY' $(git rev-list --all) -- ':!PROGRESS.md'
 ```
 
-Possible for the public page: a screenshot of `lives.html` in README.md, since no example result is published.
-
 After that, most useful: a live run on another kind of choice, such as countries or universities, by someone who answers
 about their own life. It would also test the parts under "Not verified".
 
@@ -131,3 +129,5 @@ uv run regret-engine run "What if ..." --provider claude-cli
   license.
 - 2026-12-27: Added setup, requirements and limits to README.md, made Opus 5.5 and Sonnet 5.5 the default models, and
   pushed to GitHub.
+- 2026-12-27: Added a demo result in `docs/demo/` (the cafe page and a GIF), and README sections on the GPU benchmark and
+  what could be done next.
