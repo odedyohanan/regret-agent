@@ -154,3 +154,7 @@ This part and the nested simulation are spread over up to four processes; the nu
 Generated code passes an import allowlist and then runs in a separate process with no network, no view of the home
 directory, writes limited to its own folder, and CPU and time limits. This uses `sandbox-exec` on macOS and `bwrap` on
 Linux. If neither exists the engine refuses to run unless `--unsafe-no-sandbox` is passed.
+
+At most three such processes run at once, whatever the number of agents, and at low priority. Agents mostly wait for the
+model, but the documents they fetch are parsed on this machine: with a limit per agent, 18 conversions could run together
+and keep over 7 cores busy. A simulation counts as one process, although it uses up to four itself.

@@ -57,11 +57,10 @@ def printed_numbers(text: str, delimited: bool = False) -> set[float]:
     """`delimited` also reads commas as separators between values, as in CSV and JSON."""
     found: set[float] = set()
     if delimited:
-        found |= {float(v) for v in re.findall(r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", text)}
-    for match in NUMBER.findall(text):
-        found |= _readings(match)
-        for part in match.split():
-            found |= _readings(part.strip(",.'"))
+        found |= {float(v) for v in set(re.findall(r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", text))}
+    matches = set(NUMBER.findall(text))  # large files repeat the same numbers many times
+    for token in matches | {part.strip(",.'") for match in matches for part in match.split()}:
+        found |= _readings(token)
     return found
 
 

@@ -62,6 +62,7 @@ uv run regret-engine run "What if ..." --provider claude-cli
 - The new prompt rules about shared luck and `scenario["report"]`: no model has been written under them yet.
 - The `anthropic` and `openai` providers, and Brave search, have never made a real call.
 - Live estimate of output tokens in Agent SDK sessions: unit test only.
+- The shared limit on sandboxed processes in a live run: a test, and 166 saved documents converted again.
 
 ## Ideas, not agreed
 
@@ -87,3 +88,6 @@ uv run regret-engine run "What if ..." --provider claude-cli
   stay on the author's disk and are ignored by git. Not pushed.
 - 2026-12-26: Compared Python, JAX and Rust versions of the mortgage model on the CPU and the Mac GPU, in `benchmarks/gpu`,
   and tried Numba on the cafe model. Added `scenario["report"]`, so that models can skip unused metrics.
+- 2026-12-26: Profiled CPU use. A simulation keeps 3 to 4 cores busy for 2 to 93 s; waiting for the model costs almost
+  nothing. Sandboxed processes now share one limit of three and run at low priority, and the number check reads each
+  distinct number once: 4.8 s of CPU instead of 17.2 s over the documents of `cafe-or-job-2`, with identical results.
